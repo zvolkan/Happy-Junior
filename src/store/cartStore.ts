@@ -4,12 +4,36 @@ import type { Product, CartItem } from '@/lib/types'
 import { etkinBirimFiyat } from '@/lib/checkout'
 
 /**
- * Bir ürünün sepete eklenebilecek azami adedi.
- * Stok bilgisi yoksa (undefined/null) sınır uygulanmaz; 0 ise ürün eklenemez.
+ * Sepet satırının kimliği. Bedenli üründe her beden ayrı satırdır
+ * ("ürün::beden"); bedensiz üründe yalnızca ürün kimliği — böylece eski
+ * sepetler ve ürün kimliğiyle çağıran yerler aynen çalışır.
  */
-function stockCap(product: Product): number {
-  if (typeof product.stock !== 'number' || Number.isNaN(product.stock)) return Infinity
-  return Math.max(0, product.stock)
+export function satirAnahtari(productId: string, variantId?: string | null): string {
+  return variantId ? `${productId}::${variantId}` : productId
+}
+
+export function itemKey(item: Pick<CartItem, 'product' | 'variant'>): string {
+  return satirAnahtari(item.product.id, item.variant?.id)
+}
+
+/**
+ * Bir satırın sepete eklenebilecek azami adedi: bedenliyse bedenin stoğu,
+ * değilse ürünün stoğu. Stok bilgisi yoksa sınır uygulanmaz; 0 ise eklenemez.
+ */
+function stockCap(product: Product, variant?: CartItem['variant']): number {
+  const stok = variant ? variant.stock : product.stock
+  if (typeof stok !== 'number' || Number.isNaN(stok)) return Infinity
+  return Math.max(0, stok)
+}
+
+/** Sunucudan gelen güncel ürün bilgisi (bkz. actions/cart.ts) */
+export type TazeUrun = {
+  id: string
+  price: number
+  salePrice?: number
+  stock: number
+  isActive: boolean
+  variants: { id: string; label: string; stock: number }[]
 }
 
 interface CartState {
@@ -18,12 +42,12 @@ interface CartState {
   hasHydrated: boolean
   setHydrated: () => void
   /** Sunucudan gelen güncel fiyat/stok ile sepeti tazeler */
-  syncWithServer: (
-    fresh: Array<{ id: string; price: number; salePrice?: number; stock: number; isActive: boolean }>,
-  ) => { removed: string[]; priceChanged: string[] }
-  addItem: (product: Product, quantity?: number) => void
-  removeItem: (productId: string) => void
-  updateQuantity: (productId: string, quantity: number) => void
+  syncWithServer: (fresh: TazeUrun[]) => { removed: string[]; priceChanged: string[] }
+  /** Bedenli üründe `variant` zorunlu; verilmezse satır eklenmez. */
+  addItem: (product: Product, quantity?: number, variant?: CartItem['variant']) => void
+  /** `key`: itemKey(satır) — bedensiz üründe ürün kimliği de olur */
+  removeItem: (key: string) => void
+  updateQuantity: (key: string, quantity: number) => void
   clearCart: () => void
   totalAmount: () => number
   itemCount: () => number
@@ -52,12 +76,24 @@ export const useCartStore = create<CartState>()(
         set((state) => ({
           items: state.items.flatMap((item) => {
             const server = byId.get(item.product.id)
+            const etiket = item.variant ? `${item.product.name} (${item.variant.label})` : item.product.name
 
             // Sunucuda yok veya satıştan kaldırılmış → sepetten çıkar
             if (!server || !server.isActive || server.stock === 0) {
-              removed.push(item.product.name)
+              removed.push(etiket)
               return []
             }
+
+            // Bedenli satır: beden kaldırılmış ya da tükenmişse çıkar. Ürün
+            // sonradan bedenli hâle getirildiyse bedensiz satır da çıkar —
+            // sunucu beden seçilmemiş siparişi kabul etmez.
+            const bedenler = server.variants ?? []
+            const beden = item.variant ? bedenler.find((v) => v.id === item.variant!.id) : null
+            if ((item.variant && (!beden || beden.stock === 0)) || (!item.variant && bedenler.length > 0)) {
+              removed.push(etiket)
+              return []
+            }
+            const satirStok = beden ? beden.stock : server.stock
 
             // Ortak kural (bkz. lib/checkout.ts): sıfır indirimli fiyat
             // geçerli sayılmıyor. Burada `??` kullanılıyordu ve aynı ürün için
@@ -69,12 +105,14 @@ export const useCartStore = create<CartState>()(
             return [
               {
                 ...item,
-                quantity: Math.min(item.quantity, server.stock),
+                quantity: Math.min(item.quantity, satirStok),
+                variant: beden ? { id: beden.id, label: beden.label, stock: beden.stock } : undefined,
                 product: {
                   ...item.product,
                   price: server.price,
                   salePrice: server.salePrice,
                   stock: server.stock,
+                  variants: bedenler,
                 },
               },
             ]
@@ -84,49 +122,51 @@ export const useCartStore = create<CartState>()(
         return { removed, priceChanged }
       },
 
-      addItem: (product: Product, quantity: number = 1) => {
+      addItem: (product: Product, quantity: number = 1, variant?: CartItem['variant']) => {
         set((state) => {
+          // Bedenli ürün beden seçilmeden sepete girmez
+          if ((product.variants?.length ?? 0) > 0 && !variant) return state
+
           // Stok tavanı: sepete stoktan fazlası eklenemesin.
           // DİKKAT: stok 0 ise limit de 0'dır. Daha önce `stock > 0 ? stock : Infinity`
           // yazıldığı için tükenmiş ürün SINIRSIZ eklenebiliyordu.
-          const stockLimit = stockCap(product)
+          const stockLimit = stockCap(product, variant)
 
           if (stockLimit === 0) return state // tükenmiş ürün sepete girmez
 
-          const existing = state.items.find((i) => i.product.id === product.id)
+          const key = satirAnahtari(product.id, variant?.id)
+          const existing = state.items.find((i) => itemKey(i) === key)
 
           if (existing) {
             const nextQuantity = Math.min(existing.quantity + quantity, stockLimit)
             return {
               items: state.items.map((i) =>
-                i.product.id === product.id
-                  ? { ...i, product, quantity: nextQuantity }
-                  : i
+                itemKey(i) === key ? { ...i, product, variant, quantity: nextQuantity } : i
               ),
             }
           }
 
           return {
-            items: [...state.items, { product, quantity: Math.min(quantity, stockLimit) }],
+            items: [...state.items, { product, variant, quantity: Math.min(quantity, stockLimit) }],
           }
         })
       },
 
-      removeItem: (productId: string) => {
+      removeItem: (key: string) => {
         set((state) => ({
-          items: state.items.filter((i) => i.product.id !== productId),
+          items: state.items.filter((i) => itemKey(i) !== key),
         }))
       },
 
-      updateQuantity: (productId: string, quantity: number) => {
+      updateQuantity: (key: string, quantity: number) => {
         if (quantity <= 0) {
-          get().removeItem(productId)
+          get().removeItem(key)
           return
         }
         set((state) => ({
           items: state.items.map((i) => {
-            if (i.product.id !== productId) return i
-            const stockLimit = stockCap(i.product)
+            if (itemKey(i) !== key) return i
+            const stockLimit = stockCap(i.product, i.variant)
             return { ...i, quantity: Math.max(1, Math.min(quantity, stockLimit || 1)) }
           }),
         }))

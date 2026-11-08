@@ -3,7 +3,10 @@ import { headers } from 'next/headers'
 import { createClient } from '@/lib/supabase/server'
 import { prisma, type TransactionClient } from '@/lib/db'
 import { initializeCheckoutForm } from '@/lib/iyzico'
-import { calculateTotals, money, extractVat } from '@/lib/checkout'
+import { calculateTotals, money, extractVat, teslimatOku } from '@/lib/checkout'
+import { KART_ODEME_ACIK } from '@/lib/constants'
+import { notifyOrderAwaitingTransfer } from '@/lib/email/notify'
+import { restoreStock } from '@/lib/stock'
 import { generateOrderNumber, isUniqueConstraintError } from '@/lib/order-number'
 import { getSiteUrl } from '@/lib/site-url'
 import { reserveStock, YetersizStokHatasi } from '@/lib/stock'
@@ -15,6 +18,8 @@ const CONTRACT_VERSION = 'hj-2026-10-1'
 
 interface IncomingItem {
   id?: unknown
+  /** Bedenli üründe seçilen beden */
+  variantId?: unknown
   quantity?: unknown
 }
 
@@ -53,6 +58,10 @@ export async function POST(req: NextRequest) {
     brandKey?: string
     contractApproved?: boolean
     couponCode?: string
+    /** 'havale' (varsayılan) | 'kart' — kart yalnızca KART_ODEME_ACIK iken */
+    odemeYontemi?: string
+    /** 'kargo' (varsayılan) | 'magaza' */
+    teslimat?: string
     invoice?: {
       type?: string
       title?: string
@@ -68,6 +77,11 @@ export async function POST(req: NextRequest) {
   }
 
   const { cartItems, addressData, brandKey, contractApproved, invoice, couponCode } = body
+  const teslimat = teslimatOku(body.teslimat)
+  const odemeYontemi = body.odemeYontemi === 'kart' ? 'kart' : 'havale'
+  if (odemeYontemi === 'kart' && !KART_ODEME_ACIK) {
+    return NextResponse.json({ error: 'Kartla ödeme şu anda kullanılamıyor. Havale/EFT ile devam edin.' }, { status: 400 })
+  }
 
   // Mesafeli satış sözleşmesi onayı sunucuda da zorunlu — istemci kontrolü
   // atlanabilir ve onay kaydı yasal ispat için gerekli.
@@ -95,18 +109,23 @@ export async function POST(req: NextRequest) {
   // ── Sepeti sunucuda doğrula ──────────────────────────────────────────────
   // Fiyatlar İSTEMCİDEN ALINMAZ. Tutar yalnızca veritabanındaki fiyattan
   // hesaplanır; aksi hâlde istek değiştirilerek ürün 1 TL'ye alınabilirdi.
-  const requested = new Map<string, number>()
+  // Satır anahtarı: ürün + beden. Aynı ürünün iki bedeni iki ayrı satırdır.
+  const requested = new Map<string, { productId: string; variantId: string | null; quantity: number }>()
   for (const item of cartItems) {
     const id = typeof item?.id === 'string' ? item.id : null
+    const variantId = typeof item?.variantId === 'string' && item.variantId ? item.variantId : null
     const qty = Number(item?.quantity)
     if (!id || !Number.isInteger(qty) || qty < 1 || qty > 999) {
       return NextResponse.json({ error: 'Sepette geçersiz ürün bilgisi var.' }, { status: 400 })
     }
-    requested.set(id, (requested.get(id) ?? 0) + qty)
+    const key = `${id}::${variantId ?? ''}`
+    const onceki = requested.get(key)
+    requested.set(key, { productId: id, variantId, quantity: (onceki?.quantity ?? 0) + qty })
   }
+  const urunIdleri = [...new Set([...requested.values()].map((r) => r.productId))]
 
   const products = await prisma.product.findMany({
-    where: { id: { in: [...requested.keys()] } },
+    where: { id: { in: urunIdleri } },
     select: {
       id: true,
       name: true,
@@ -116,10 +135,11 @@ export async function POST(req: NextRequest) {
       isActive: true,
       brandId: true,
       vatRate: true,
+      variants: { where: { isActive: true }, select: { id: true, label: true, stockQuantity: true } },
     },
   })
 
-  if (products.length !== requested.size) {
+  if (products.length !== urunIdleri.length) {
     return NextResponse.json(
       { error: 'Sepetteki bazı ürünler artık mevcut değil. Sepetinizi yenileyin.' },
       { status: 409 },
@@ -132,10 +152,46 @@ export async function POST(req: NextRequest) {
     unitPrice: number
     quantity: number
     vatRate: number
+    variantId: string | null
+    variantLabel: string | null
   }[] = []
 
-  for (const product of products) {
-    const quantity = requested.get(product.id)!
+  const urunlerById = new Map(products.map((p) => [p.id, p]))
+  // Aynı ürünün bedenleri toplamda ürün stoğunu aşmasın
+  const urunToplami = new Map<string, number>()
+  for (const r of requested.values()) urunToplami.set(r.productId, (urunToplami.get(r.productId) ?? 0) + r.quantity)
+
+  for (const satir of requested.values()) {
+    const product = urunlerById.get(satir.productId)!
+    const quantity = satir.quantity
+
+    // ── Beden ──
+    let beden: { id: string; label: string; stockQuantity: number } | null = null
+    if (product.variants.length > 0) {
+      beden = product.variants.find((v) => v.id === satir.variantId) ?? null
+      if (!beden) {
+        return NextResponse.json(
+          { error: `"${product.name}" için beden seçimi geçersiz. Ürünü sepetinizden çıkarıp bedeni yeniden seçin.` },
+          { status: 409 },
+        )
+      }
+      if (beden.stockQuantity < quantity) {
+        return NextResponse.json(
+          {
+            error:
+              beden.stockQuantity === 0
+                ? `"${product.name}" ${beden.label} bedeni tükendi.`
+                : `"${product.name}" ${beden.label} bedeninden en fazla ${beden.stockQuantity} adet alabilirsiniz.`,
+          },
+          { status: 409 },
+        )
+      }
+    } else if (satir.variantId) {
+      return NextResponse.json(
+        { error: `"${product.name}" artık bedensiz satılıyor. Ürünü sepetinizden çıkarıp yeniden ekleyin.` },
+        { status: 409 },
+      )
+    }
 
     if (!product.isActive) {
       return NextResponse.json(
@@ -149,7 +205,7 @@ export async function POST(req: NextRequest) {
         { status: 409 },
       )
     }
-    if (product.stockQuantity < quantity) {
+    if (product.stockQuantity < urunToplami.get(product.id)!) {
       return NextResponse.json(
         {
           error:
@@ -182,6 +238,8 @@ export async function POST(req: NextRequest) {
       unitPrice,
       quantity,
       vatRate: typeof product.vatRate === 'number' ? product.vatRate : 20,
+      variantId: beden?.id ?? null,
+      variantLabel: beden?.label ?? null,
     })
   }
 
@@ -201,7 +259,7 @@ export async function POST(req: NextRequest) {
     kupon = { kod: sonuc.kod, yuzde: sonuc.yuzde }
   }
 
-  const { subtotal, discount, shippingFee, total } = calculateTotals(subtotalRaw, kupon?.yuzde ?? 0)
+  const { subtotal, discount, shippingFee, total } = calculateTotals(subtotalRaw, kupon?.yuzde ?? 0, teslimat)
 
   // İndirimi satırlara oranla dağıt. Ödeme kuruluşu sepet kalemlerinin
   // toplamının tahsil edilen tutara eşit olmasını istiyor; KDV de indirimli
@@ -308,8 +366,9 @@ export async function POST(req: NextRequest) {
     // için TypeScript bu değeri `string` olarak genişletiyor ve Prisma'nın
     // `OrderStatus` enum'una atanamıyordu ("Type 'string' is not assignable").
     status: 'PENDING' as const,
-    paymentMethod: 'iyzico',
+    paymentMethod: odemeYontemi === 'kart' ? 'iyzico' : 'havale',
     paymentStatus: 'pending',
+    deliveryMethod: teslimat,
     subtotal,
     shippingFee,
     taxAmount,
@@ -341,6 +400,8 @@ export async function POST(req: NextRequest) {
         totalPrice: lineTotals[index],
         vatRate: item.vatRate,
         vatAmount: lineVats[index],
+        variantId: item.variantId,
+        variantLabel: item.variantLabel,
       })),
     },
   }
@@ -374,7 +435,7 @@ export async function POST(req: NextRequest) {
 
         await reserveStock(
           tx,
-          validated.map((i) => ({ productId: i.id, quantity: i.quantity })),
+          validated.map((i) => ({ productId: i.id, quantity: i.quantity, variantId: i.variantId })),
         )
 
         return created
@@ -382,10 +443,11 @@ export async function POST(req: NextRequest) {
       break
     } catch (error) {
       if (error instanceof YetersizStokHatasi) {
-        const urun = validated.find((i) => i.id === error.productId)
+        const urun = validated.find((i) => i.id === error.productId && (!error.variantId || i.variantId === error.variantId))
+        const ad = urun ? `${urun.name}${urun.variantLabel ? ` (${urun.variantLabel})` : ''}` : 'Bir ürün'
         return NextResponse.json(
           {
-            error: `"${urun?.name ?? 'Bir ürün'}" için yeterli stok kalmadı. Sepetinizi güncelleyip tekrar deneyin.`,
+            error: `"${ad}" için yeterli stok kalmadı. Sepetinizi güncelleyip tekrar deneyin.`,
           },
           { status: 409 },
         )
@@ -402,6 +464,15 @@ export async function POST(req: NextRequest) {
     }
   }
 
+  // ── Havale/EFT: sipariş burada tamamlanır ────────────────────────────────
+  // Stok ayrıldı, sipariş PENDING. Müşteri IBAN'ı sonraki sayfada ve
+  // e-postada görür; yönetici ödemeyi görünce panelden onaylar. Süresinde
+  // ödenmeyen sipariş otomatik iptal edilir (bkz. stale-orders.ts).
+  if (odemeYontemi === 'havale') {
+    await notifyOrderAwaitingTransfer(order.id)
+    return NextResponse.json({ havale: true, orderNumber: order.orderNumber ?? order.id })
+  }
+
   // iyzico panelinde ve ekstrede görünen kimlik — müşteriye söylediğimiz
   // numarayla aynı olsun ki iki tarafı eşleştirmek kolay olsun.
   const conversationId = order.orderNumber ?? order.id
@@ -413,6 +484,10 @@ export async function POST(req: NextRequest) {
     itemType: 'PHYSICAL',
     price: paidLineTotals[index].toFixed(2),
   }))
+  // Aynı ürünün iki bedeni varsa sepet kalemi kimlikleri çakışmasın
+  basketItems.forEach((b, i) => {
+    if (validated[i].variantId) b.id = `${b.id}-${validated[i].variantId}`
+  })
 
   if (shippingFee > 0) {
     basketItems.push({
@@ -473,6 +548,8 @@ export async function POST(req: NextRequest) {
 
     if (result.status !== 'success') {
       console.error('[odeme] iyzico başlatma hatası:', result.errorCode, result.errorMessage)
+      // Rezerve edilen stok geri verilmeden sipariş silinirse stok kalıcı eksik kalır
+      await restoreStock(order.id, 'ödeme başlatılamadı')
       await prisma.order.delete({ where: { id: order.id } }).catch((e: unknown) => {
         console.error('[odeme] öksüz sipariş silinemedi:', order.id, e)
       })
@@ -490,6 +567,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ token: result.token, orderId: order.id })
   } catch (err) {
     console.error('[odeme] iyzico bağlantı hatası:', err)
+    await restoreStock(order.id, 'ödeme sistemine ulaşılamadı')
     await prisma.order.delete({ where: { id: order.id } }).catch((e: unknown) => {
       console.error('[odeme] öksüz sipariş silinemedi:', order.id, e)
     })

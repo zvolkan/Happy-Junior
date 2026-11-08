@@ -111,11 +111,19 @@ export default async function AdminSiparisDetayPage({
                   quantity: number
                   unitPrice: unknown
                   totalPrice: unknown
+                  variantLabel: string | null
                   product: { name: string; unit: string; stockQuantity: number }
                 }) => (
                   <div key={item.id} className="flex items-start justify-between gap-4 text-sm">
                     <div className="flex-1">
-                      <p className="font-medium text-gray-900">{item.product.name}</p>
+                      <p className="font-medium text-gray-900">
+                        {item.product.name}
+                        {item.variantLabel && (
+                          <span className="ml-2 rounded bg-gray-100 px-1.5 py-0.5 text-xs font-semibold text-gray-700">
+                            {item.variantLabel}
+                          </span>
+                        )}
+                      </p>
                       <p className="text-xs text-gray-400 mt-0.5">
                         {item.quantity} {item.product.unit} × {formatPrice(item.unitPrice)}
                         <span className="ml-2 text-gray-300">|</span>
@@ -142,9 +150,11 @@ export default async function AdminSiparisDetayPage({
                 </div>
               )}
               <div className="flex justify-between text-gray-600">
-                <span>Kargo</span>
+                <span>{order.deliveryMethod === 'magaza' ? 'Teslimat' : 'Kargo'}</span>
                 <span>
-                  {Number(order.shippingFee ?? 0) === 0
+                  {order.deliveryMethod === 'magaza'
+                    ? 'Mağazadan'
+                    : Number(order.shippingFee ?? 0) === 0
                     ? 'Ücretsiz'
                     : formatPrice(order.shippingFee)}
                 </span>
@@ -164,7 +174,14 @@ export default async function AdminSiparisDetayPage({
 
           {/* Teslimat adresi — sipariş anındaki kopya */}
           <section className="bg-white rounded-2xl shadow-sm p-6">
-            <h2 className="font-semibold text-gray-800 border-b pb-3 mb-4">Teslimat Adresi</h2>
+            <h2 className="font-semibold text-gray-800 border-b pb-3 mb-4">
+              Teslimat Adresi
+              {order.deliveryMethod === 'magaza' && (
+                <span className="ml-2 rounded-full bg-brand-50 px-2 py-0.5 text-xs font-bold text-brand-700">
+                  Mağazadan teslim alacak
+                </span>
+              )}
+            </h2>
             {order.shipFullName ? (
               <div className="text-sm text-gray-600 space-y-1">
                 <p className="font-medium text-gray-900">{order.shipFullName}</p>
@@ -270,7 +287,8 @@ export default async function AdminSiparisDetayPage({
                 <br />
                 Sipariş: {formatDate(order.createdAt)}
                 <br />
-                Ödeme: {odemeDurumAdi(order.paymentStatus)}
+                Ödeme: {order.paymentMethod === 'havale' ? 'Havale/EFT · ' : ''}
+                {odemeDurumAdi(order.paymentStatus)}
                 {order.shippedAt && (
                   <>
                     <br />
@@ -342,7 +360,13 @@ export default async function AdminSiparisDetayPage({
                onlarda gerek var. Eskiden yalnızca `paid` durumunda açıktı;
                `refunding` veya `refund_pending` bir sipariş panelden ne iade
                edilebiliyor ne elle kapatılabiliyordu. */
+            paymentMethod={order.paymentMethod}
+            paymentStatus={order.paymentStatus}
+            deliveryMethod={order.deliveryMethod}
+            toplamTutar={formatPrice(order.totalAmount)}
             canRefund={
+              // Havalede iade bankadan elle yapılır; iyzico iade araçları kapalı
+              order.paymentMethod !== 'havale' &&
               order.status !== 'REFUNDED' &&
               (order.paymentStatus === 'paid' || iadeIsleniyorMu(order.paymentStatus))
             }

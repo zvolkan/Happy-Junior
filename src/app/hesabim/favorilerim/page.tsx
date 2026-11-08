@@ -41,6 +41,8 @@ export default async function FavorilerimPage() {
             brand: { select: { key: true } },
             category: { select: { name: true, icon: true } },
             images: { where: { isPrimary: true }, take: 1, select: { url: true } },
+            // Bedenli ürün favoriden doğrudan sepete atılamaz; ürün sayfasına gider
+            _count: { select: { variants: { where: { isActive: true } } } },
           },
         },
       },
@@ -161,6 +163,7 @@ export default async function FavorilerimPage() {
                               brandKey: product.brand.key,
                               categoryName: product.category.name,
                               image: image ?? null,
+                              bedenli: product._count.variants > 0,
                             }}
                           />
                         </div>

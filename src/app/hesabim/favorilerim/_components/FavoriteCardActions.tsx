@@ -23,6 +23,8 @@ interface FavoriteProduct {
   brandKey: string
   categoryName: string
   image: string | null
+  /** Bedenli ürün: sepete eklemek için beden seçilmeli */
+  bedenli?: boolean
 }
 
 /**
@@ -41,6 +43,10 @@ export default function FavoriteCardActions({ product }: { product: FavoriteProd
 
   const handleAddToCart = () => {
     if (isOutOfStock) return
+    if (product.bedenli) {
+      router.push(`/urunler/${product.slug}`)
+      return
+    }
 
     // Sepet, uygulama genelindeki Product tipini bekliyor
     const cartProduct: Product = {
@@ -124,7 +130,7 @@ export default function FavoriteCardActions({ product }: { product: FavoriteProd
           primaryHover,
         )}
       >
-        {isOutOfStock ? 'Tükendi' : 'Sepete Ekle'}
+        {isOutOfStock ? 'Tükendi' : product.bedenli ? 'Beden Seç' : 'Sepete Ekle'}
       </button>
 
       <button

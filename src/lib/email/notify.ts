@@ -6,6 +6,7 @@ import { carrierTrackingUrl } from '@/lib/carrier'
 import { formatOrderNo } from '@/lib/order-number'
 import {
   orderConfirmationEmail,
+  havaleBekleniyorEmail,
   orderShippedEmail,
   orderRefundedEmail,
   orderDeliveredEmail,
@@ -42,6 +43,8 @@ async function loadOrderForEmail(orderId: string) {
       shipLine2: true,
       shipDistrict: true,
       shipCity: true,
+      deliveryMethod: true,
+      paymentMethod: true,
       carrier: true,
       trackingNumber: true,
       brand: { select: { key: true } },
@@ -50,6 +53,7 @@ async function loadOrderForEmail(orderId: string) {
         select: {
           quantity: true,
           totalPrice: true,
+          variantLabel: true,
           product: { select: { name: true, unit: true } },
         },
       },
@@ -69,12 +73,14 @@ function toEmailData(order: LoadedOrder): OrderEmailData {
       (item: {
         quantity: number
         totalPrice: unknown
+        variantLabel: string | null
         product: { name: string; unit: string }
       }) => ({
         name: item.product.name,
         quantity: item.quantity,
         unit: item.product.unit,
         totalPrice: Number(item.totalPrice),
+        variantLabel: item.variantLabel,
       }),
     ),
     subtotal: Number(order.subtotal ?? order.totalAmount),
@@ -88,12 +94,59 @@ function toEmailData(order: LoadedOrder): OrderEmailData {
     shipLine2: order.shipLine2,
     shipDistrict: order.shipDistrict ?? '',
     shipCity: order.shipCity ?? '',
+    teslimat: order.deliveryMethod === 'magaza' ? 'magaza' : 'kargo',
+    paymentMethod: order.paymentMethod,
+  }
+}
+
+// ─── Havale bekleniyor ───────────────────────────────────────────────────────
+
+/**
+ * Havale/EFT siparişi oluşturulunca: müşteriye IBAN'lı "ödeme bekleniyor"
+ * e-postası, yöneticiye yeni sipariş bildirimi. Ödeme onaylanınca ayrıca
+ * notifyOrderConfirmed gider.
+ */
+export async function notifyOrderAwaitingTransfer(orderId: string): Promise<void> {
+  try {
+    const order = await loadOrderForEmail(orderId)
+    if (!order) return
+    const data = toEmailData(order)
+
+    if (order.user.email) {
+      const mail = havaleBekleniyorEmail(data)
+      const sonuc = await sendEmailSafe({ to: order.user.email, subject: mail.subject, html: mail.html, text: mail.text })
+      if (!sonuc.ok) {
+        await appendAdminNote(
+          orderId,
+          sonuc.reason === 'not-configured'
+            ? 'Havale bilgi e-postası GÖNDERİLMEDİ: e-posta servisi tanımlı değil.'
+            : `Havale bilgi e-postası gönderilemedi: ${sonuc.detail ?? 'bilinmiyor'}`,
+        )
+      }
+    }
+
+    const adminTo = process.env.ADMIN_NOTIFY_EMAIL ? unquote(process.env.ADMIN_NOTIFY_EMAIL) : ''
+    if (adminTo) {
+      const adminMail = adminNewOrderEmail(data)
+      await sendEmailSafe({
+        to: adminTo,
+        subject: adminMail.subject,
+        html: adminMail.html,
+        text: adminMail.text,
+        replyTo: order.user.email ?? undefined,
+      })
+    }
+  } catch (error) {
+    console.error('[e-posta] havale bildirimi gönderilemedi:', orderId, error)
   }
 }
 
 // ─── Sipariş onayı ───────────────────────────────────────────────────────────
 
-export async function notifyOrderConfirmed(orderId: string): Promise<void> {
+export async function notifyOrderConfirmed(
+  orderId: string,
+  secenek: { yoneticiyeBildir?: boolean } = {},
+): Promise<void> {
   let failure: string | null = null
 
   // Bu satır günlüklerde hiç görünmüyorsa e-posta kodu deploy edilmemiş
@@ -131,9 +184,10 @@ export async function notifyOrderConfirmed(orderId: string): Promise<void> {
     }
 
     // Yöneticiye bildirim — ayrı adres tanımlıysa
-    const adminTo = process.env.ADMIN_NOTIFY_EMAIL
-      ? unquote(process.env.ADMIN_NOTIFY_EMAIL)
-      : ''
+    const adminTo =
+      secenek.yoneticiyeBildir !== false && process.env.ADMIN_NOTIFY_EMAIL
+        ? unquote(process.env.ADMIN_NOTIFY_EMAIL)
+        : ''
     if (adminTo) {
       const adminMail = adminNewOrderEmail(data)
       const adminResult = await sendEmailSafe({

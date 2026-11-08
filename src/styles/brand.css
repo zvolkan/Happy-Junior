@@ -271,6 +271,8 @@
 
 /* Kategori kutusundaki ikon üzerine gelince sallanır */
 .hj-wiggle-parent:hover .hj-wiggle { animation: hj-wiggle 600ms ease-in-out; }
+/* Beden seçilmeden sepete basılınca beden alanı bir kez sallanır */
+.hj-salla { animation: hj-wiggle 500ms ease-in-out; }
 @keyframes hj-wiggle {
   0%, 100% { transform: rotate(0); }
   25% { transform: rotate(-12deg) scale(1.1); }
@@ -301,6 +303,6 @@
 @media (prefers-reduced-motion: reduce) {
   .btn-sticker, .btn-sticker:hover, .btn-sticker:active { transition: none; transform: none; }
   .btn-dalga, .btn-sticker.btn-acik:hover::before { animation: none !important; }
-  .hj-bounce, .hj-wiggle, .btn-sticker .btn-ok { animation: none !important; }
+  .hj-bounce, .hj-wiggle, .hj-salla, .btn-sticker .btn-ok { animation: none !important; }
   .hj-card, .hj-card:hover { transform: none; }
 }

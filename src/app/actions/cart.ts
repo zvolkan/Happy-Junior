@@ -26,24 +26,22 @@ export async function getFreshCartData(productIds: string[]) {
         salePrice: true,
         stockQuantity: true,
         isActive: true,
+        variants: {
+          where: { isActive: true },
+          orderBy: { sortOrder: 'asc' },
+          select: { id: true, label: true, stockQuantity: true },
+        },
       },
     })
 
-    return products.map(
-      (p: {
-        id: string
-        price: unknown
-        salePrice: unknown
-        stockQuantity: number
-        isActive: boolean
-      }) => ({
-        id: p.id,
-        price: Number(p.price),
-        salePrice: p.salePrice !== null ? Number(p.salePrice) : undefined,
-        stock: p.stockQuantity,
-        isActive: p.isActive,
-      }),
-    )
+    return products.map((p) => ({
+      id: p.id,
+      price: Number(p.price),
+      salePrice: p.salePrice !== null ? Number(p.salePrice) : undefined,
+      stock: p.stockQuantity,
+      isActive: p.isActive,
+      variants: p.variants.map((v) => ({ id: v.id, label: v.label, stock: v.stockQuantity })),
+    }))
   } catch (error) {
     console.error('[sepet] güncel veri alınamadı:', error)
     return []

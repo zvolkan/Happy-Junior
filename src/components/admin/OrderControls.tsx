@@ -9,6 +9,7 @@ import {
   updateOrderNote,
   refundOrder,
   markOrderManuallyRefunded,
+  havaleOdemesiniOnayla,
 } from '@/app/actions/admin-orders'
 
 const STATUS_OPTIONS = [
@@ -39,6 +40,13 @@ interface Props {
   trackingNumber: string | null
   adminNote: string | null
   canRefund: boolean
+  /** 'havale' | 'iyzico' */
+  paymentMethod?: string | null
+  paymentStatus?: string | null
+  /** 'kargo' | 'magaza' */
+  deliveryMethod?: string | null
+  /** Havale bekleyen siparişte gösterilecek tutar */
+  toplamTutar?: string
 }
 
 export default function OrderControls({
@@ -48,7 +56,14 @@ export default function OrderControls({
   trackingNumber,
   adminNote,
   canRefund,
+  paymentMethod,
+  paymentStatus,
+  deliveryMethod,
+  toplamTutar,
 }: Props) {
+  const havale = paymentMethod === 'havale'
+  const magazadan = deliveryMethod === 'magaza'
+  const havaleBekliyor = havale && status === 'PENDING'
   const router = useRouter()
   const [isPending, startTransition] = useTransition()
 
@@ -60,7 +75,28 @@ export default function OrderControls({
   const [confirmElle, setConfirmElle] = useState(false)
   const [elleSebep, setElleSebep] = useState('')
 
+  const handleHavaleOnay = () => {
+    if (!confirm(`${toplamTutar ?? 'Sipariş tutarı'} hesabınıza geçti mi?\n\nOnaylarsanız sipariş "Onaylandı" olur ve müşteriye onay e-postası gider.`)) return
+    startTransition(async () => {
+      const result = await havaleOdemesiniOnayla(orderId)
+      if (result.ok) {
+        toast.success(result.message)
+        router.refresh()
+      } else {
+        toast.error(result.error, { duration: 6000 })
+      }
+    })
+  }
+
   const handleStatus = () => {
+    if (selectedStatus === 'CANCELLED' && havale && paymentStatus === 'paid') {
+      const onay = confirm(
+        'Müşteri bu siparişi havale ile ödemiş.\n\nİptal ederseniz stoklar geri yüklenir ve müşteriye bilgi e-postası gider. ' +
+          'Ücreti bankadan sizin geri göndermeniz gerekir.\n\nDevam edilsin mi?',
+      )
+      if (!onay) return
+    }
+
     // Ödemesi alınmış siparişi iptal etmek iyzico'ya iade isteği gönderiyor;
     // geri alınamayan bir işlem olduğu için önce onay isteniyor.
     if (selectedStatus === 'CANCELLED' && canRefund) {
@@ -158,6 +194,24 @@ export default function OrderControls({
 
   return (
     <div className="space-y-4">
+      {/* Havale bekleyen sipariş: tek tıkla ödeme onayı */}
+      {havaleBekliyor && (
+        <section className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-5">
+          <h2 className="text-sm font-bold text-amber-900">Havale/EFT bekleniyor</h2>
+          <p className="mt-1 text-sm text-amber-900/80">
+            {toplamTutar ? <strong>{toplamTutar}</strong> : 'Sipariş tutarı'} hesaba geçince onaylayın. Açıklamada sipariş
+            numarası yazıyor olmalı.
+          </p>
+          <button
+            onClick={handleHavaleOnay}
+            disabled={isPending}
+            className="btn-press mt-3 w-full rounded-xl bg-green-600 py-2.5 text-sm font-semibold text-white hover:bg-green-500 disabled:opacity-40"
+          >
+            Ödeme Geldi, Onayla
+          </button>
+        </section>
+      )}
+
       {/* Durum */}
       <section className="bg-white rounded-2xl shadow-sm p-6">
         <h2 className="font-semibold text-gray-800 border-b pb-3 mb-4">Sipariş Durumu</h2>
@@ -172,9 +226,9 @@ export default function OrderControls({
           onChange={(e) => setSelectedStatus(e.target.value)}
           className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm mb-3 focus:ring-2 focus:ring-gray-900 focus:border-transparent"
         >
-          {STATUS_OPTIONS.map((option) => (
+          {STATUS_OPTIONS.filter((o) => !(magazadan && o.value === 'SHIPPED')).map((option) => (
             <option key={option.value} value={option.value}>
-              {option.label}
+              {magazadan && option.value === 'DELIVERED' ? 'Teslim Alındı' : option.label}
             </option>
           ))}
         </select>
@@ -187,7 +241,16 @@ export default function OrderControls({
         </button>
       </section>
 
-      {/* Kargo */}
+      {/* Kargo — mağazadan teslimde yok */}
+      {magazadan ? (
+        <section className="bg-white rounded-2xl shadow-sm p-6">
+          <h2 className="font-semibold text-gray-800 border-b pb-3 mb-3">Teslimat</h2>
+          <p className="text-sm text-gray-600">
+            Müşteri <strong>mağazadan teslim alacak</strong>. Hazır olunca müşteriyi arayın; teslim edince durumu
+            &quot;Teslim Alındı&quot; yapın.
+          </p>
+        </section>
+      ) : (
       <section className="bg-white rounded-2xl shadow-sm p-6">
         <h2 className="font-semibold text-gray-800 border-b pb-3 mb-4">Kargo Bilgisi</h2>
 
@@ -229,6 +292,7 @@ export default function OrderControls({
           Kaydedince müşteri sipariş takibi sayfasından takip edebilir.
         </p>
       </section>
+      )}
 
       {/* Admin notu */}
       <section className="bg-white rounded-2xl shadow-sm p-6">

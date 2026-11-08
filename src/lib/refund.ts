@@ -12,6 +12,7 @@ import {
   completeSingleReturnRequest,
 } from '@/lib/return-requests'
 import { appendOrderNote } from '@/lib/order-note'
+import { stokArtir, bedeneDagit, type StokKalemi } from '@/lib/stock'
 
 /**
  * Sipariş iadesi — TEK KAYNAK.
@@ -186,7 +187,7 @@ export async function processRefund(options: RefundOptions): Promise<RefundOutco
       paymentId: true,
       totalAmount: true,
       stockReduced: true,
-      items: { select: { id: true, productId: true, quantity: true, totalPrice: true } },
+      items: { select: { id: true, productId: true, quantity: true, totalPrice: true, variantId: true } },
       returnRequests: { select: { id: true, status: true, items: true } },
     },
   }) as {
@@ -195,7 +196,7 @@ export async function processRefund(options: RefundOptions): Promise<RefundOutco
     paymentId: string | null
     totalAmount: unknown
     stockReduced: boolean
-    items: { id: string; productId: string; quantity: number; totalPrice: unknown }[]
+    items: { id: string; productId: string; quantity: number; totalPrice: unknown; variantId: string | null }[]
     returnRequests: { id: string; status: string; items: unknown }[]
   } | null
 
@@ -222,9 +223,10 @@ export async function processRefund(options: RefundOptions): Promise<RefundOutco
   let kismi = false
   let iadeTutari = siparisToplami
   /** Stoğu geri yüklenecek kalemler */
-  let iadeKalemleri = order.items.map((i) => ({
+  let iadeKalemleri: StokKalemi[] = order.items.map((i) => ({
     productId: i.productId,
     quantity: i.quantity,
+    variantId: i.variantId,
   }))
 
   if (returnRequestId) {
@@ -302,7 +304,10 @@ export async function processRefund(options: RefundOptions): Promise<RefundOutco
       kismi = true
     }
 
-    iadeKalemleri = eslesen.map((e) => ({ productId: e.productId, quantity: e.quantity }))
+    iadeKalemleri = bedeneDagit(
+      order.items,
+      eslesen.map((e) => ({ productId: e.productId, quantity: e.quantity })),
+    )
   }
 
   // ── Gateway ──────────────────────────────────────────────────────────────
@@ -521,12 +526,7 @@ export async function processRefund(options: RefundOptions): Promise<RefundOutco
       // Stok yalnızca İADE EDİLEN kalemler için geri yükleniyor. Eskiden
       // koşulsuz olarak siparişin bütün kalemleri artırılıyordu.
       if (guncel?.stockReduced) {
-        for (const item of iadeKalemleri) {
-          await tx.product.updateMany({
-            where: { id: item.productId },
-            data: { stockQuantity: { increment: item.quantity } },
-          })
-        }
+        await stokArtir(tx, iadeKalemleri)
       }
 
       await tx.order.update({

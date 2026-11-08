@@ -10,6 +10,7 @@ const PRODUCT_INCLUDE = {
   images: { orderBy: [{ isPrimary: 'desc' as const }, { sortOrder: 'asc' as const }] },
   specs: { orderBy: { sortOrder: 'asc' as const } },
   tags: { include: { tag: true } },
+  variants: { where: { isActive: true }, orderBy: { sortOrder: 'asc' as const } },
 } satisfies Prisma.ProductInclude
 
 type PrismaProduct = Prisma.ProductGetPayload<{ include: typeof PRODUCT_INCLUDE }>
@@ -42,6 +43,11 @@ function toProduct(p: PrismaProduct): Product {
     sku: p.sku ?? '',
     unit: p.unit,
     stock: p.stockQuantity,
+    variants: p.variants.map((v) => ({
+      id: v.id,
+      label: v.label,
+      stock: v.stockQuantity,
+    })),
     isFeatured: p.isFeatured,
     isActive: p.isActive,
     rating: Number(p.rating),

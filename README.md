@@ -55,7 +55,10 @@ toplamak için. Kod iki hedefte de aynı, fark derleme sırasında seçiliyor:
 `prisma-istemci.ts` (WASM istemcisi) kullanılır. Bkz. `next.config.ts`.
 
 1. Supabase'de yeni proje (bölge: Frankfurt). SQL Editor'de sırayla
-   `supabase/kurulum.sql`, isteğe bağlı `supabase/ornek-urunler.sql`.
+   `supabase/kurulum.sql`, isteğe bağlı `supabase/ornek-urunler.sql`,
+   sonra `supabase/ek-02-urun-kodu.sql`. Mevcut bir veritabanını
+   güncelliyorsanız `ek-*` dosyalarını numara sırasıyla çalıştırın
+   (hepsi tekrar çalıştırılabilir).
 2. Vercel'de repoyu içe aktar; `vercel.json` derleme komutunu ayarlıyor.
 3. Ortam değişkenleri:
    - `DATABASE_URL`: Supabase → Connect → Transaction pooler (6543)

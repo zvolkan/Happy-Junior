@@ -1,6 +1,9 @@
 import { prisma } from '@/lib/db'
 import { appendOrderNote } from '@/lib/order-note'
 import { restoreStock } from '@/lib/stock'
+import { HAVALE_ODEME_SURESI_SAAT } from '@/lib/checkout'
+import { notifyOrderCancelled } from '@/lib/email/notify'
+import type { Prisma } from '@prisma/client'
 
 /**
  * Ödemesi yarım kalmış siparişlerin temizliği.
@@ -13,24 +16,33 @@ import { restoreStock } from '@/lib/stock'
  * bütün fonksiyonlar `getAuthUser()` ile başlıyor; bu ikisi gözden kaçmış.
  */
 
-/** Ödemesi tamamlanmamış sipariş kaç saat sonra iptal edilir */
+/** Kartla ödemesi tamamlanmamış sipariş kaç saat sonra iptal edilir */
 export const BEKLEYEN_SIPARIS_SAAT = 24
+
+/**
+ * Süresi dolmuş bekleyen siparişler. Havale siparişinin süresi daha uzun
+ * (HAVALE_ODEME_SURESI_SAAT); kart siparişi 24 saatte düşer.
+ */
+function eskimisBekleyenler(): Prisma.OrderWhereInput {
+  const simdi = Date.now()
+  return {
+    status: 'PENDING',
+    paymentStatus: { not: 'paid' },
+    OR: [
+      { paymentMethod: 'havale', createdAt: { lt: new Date(simdi - HAVALE_ODEME_SURESI_SAAT * 3600_000) } },
+      { NOT: { paymentMethod: 'havale' }, createdAt: { lt: new Date(simdi - BEKLEYEN_SIPARIS_SAAT * 3600_000) } },
+    ],
+  }
+}
 
 /**
  * Verilen kullanıcının eskimiş bekleyen siparişlerini iptal eder.
  * Yalnızca sunucudan çağrılır; `userId` çağıran tarafından oturumdan alınmalıdır.
  */
 export async function cancelStalePendingOrders(userId: string): Promise<void> {
-  const cutoff = new Date(Date.now() - BEKLEYEN_SIPARIS_SAAT * 3600_000)
-
   try {
     const stale = await prisma.order.findMany({
-      where: {
-        userId,
-        status: 'PENDING',
-        paymentStatus: { not: 'paid' },
-        createdAt: { lt: cutoff },
-      },
+      where: { userId, ...eskimisBekleyenler() },
       select: { id: true },
       take: 100,
     })
@@ -65,15 +77,9 @@ export async function cancelStalePendingOrders(userId: string): Promise<void> {
  * Kaç siparişin iptal edildiğini döndürür.
  */
 export async function cancelAllStalePendingOrders(): Promise<number> {
-  const cutoff = new Date(Date.now() - BEKLEYEN_SIPARIS_SAAT * 3600_000)
-
   const stale = await prisma.order.findMany({
-    where: {
-      status: 'PENDING',
-      paymentStatus: { not: 'paid' },
-      createdAt: { lt: cutoff },
-    },
-    select: { id: true },
+    where: eskimisBekleyenler(),
+    select: { id: true, paymentMethod: true },
     take: 500,
   })
 
@@ -113,6 +119,10 @@ export async function cancelAllStalePendingOrders(): Promise<number> {
       if (sonuc.count > 0) {
         iptalEdilen += 1
         await appendOrderNote(o.id, 'Ödeme tamamlanmadığı için otomatik iptal edildi.')
+        // Havale müşterisi siparişi verip unutmuş olabilir; haber verilsin
+        if (o.paymentMethod === 'havale') {
+          await notifyOrderCancelled(o.id, `${HAVALE_ODEME_SURESI_SAAT} saat içinde ödeme ulaşmadığı için sipariş iptal edildi.`)
+        }
       }
     } catch (error) {
       console.error('[sipariş] otomatik iptal başarısız:', o.id, error)

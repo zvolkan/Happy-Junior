@@ -31,6 +31,7 @@ const STATUS_MAP: Record<string, { label: string; color: string; icon: IconName 
 const PAYMENT_LABELS: Record<string, string> = {
   credit_card:      'Kredi / Banka Kartı',
   bank_transfer:    'Havale / EFT',
+  havale:           'Havale / EFT',
   cash_on_delivery: 'Kapıda Ödeme',
   iyzico:           'Kredi / Banka Kartı (İyzico)',
 }
@@ -162,6 +163,20 @@ export default async function SiparisDetayPage({ params }: Props) {
                 </span>
               </div>
             </div>
+            {order.paymentMethod === 'havale' && order.status === 'PENDING' && (
+              <Link
+                href={`/odeme/havale/${encodeURIComponent(order.orderNumber ?? order.id)}`}
+                className="mt-4 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900 hover:bg-amber-100"
+              >
+                Ödemeniz bekleniyor: IBAN ve ödeme bilgileri
+                <span aria-hidden="true">→</span>
+              </Link>
+            )}
+            {order.deliveryMethod === 'magaza' && (
+              <p className="mt-3 text-xs text-gray-500">
+                <strong className="text-gray-700">Mağazadan teslim:</strong> hazır olduğunda sizi arayacağız.
+              </p>
+            )}
           </div>
 
           {/* Action buttons row */}
@@ -299,6 +314,9 @@ export default async function SiparisDetayPage({ params }: Props) {
                   {/* Product info */}
                   <div className="flex-1 min-w-0">
                     <p className="font-semibold text-gray-900 text-sm leading-tight">{item.product.name}</p>
+                    {item.variantLabel && (
+                      <p className="text-xs text-gray-600 mt-0.5">Beden: {item.variantLabel}</p>
+                    )}
                     <p className="text-xs text-gray-500 mt-0.5">
                       {item.quantity} {item.product.unit} × {formatPrice(item.unitPrice)}
                     </p>
@@ -326,9 +344,9 @@ export default async function SiparisDetayPage({ params }: Props) {
               </div>
             )}
             <div className="flex justify-between text-sm text-gray-600">
-              <span>Kargo</span>
+              <span>{order.deliveryMethod === 'magaza' ? 'Teslimat' : 'Kargo'}</span>
               <span className={cargoFee === 0 ? 'text-green-600 font-medium' : ''}>
-                {cargoFee === 0 ? 'Ücretsiz' : formatPrice(cargoFee)}
+                {order.deliveryMethod === 'magaza' ? 'Mağazadan' : cargoFee === 0 ? 'Ücretsiz' : formatPrice(cargoFee)}
               </span>
             </div>
             {order.taxAmount != null && Number(order.taxAmount) > 0 && (

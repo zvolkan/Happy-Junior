@@ -158,6 +158,11 @@ export default function UrunlerContent({
 
   // ── Sepet ─────────────────────────────────────────────────────────────────
   const handleAddToCart = (product: Product) => {
+    // Bedenli ürün listeden sepete atılmaz; beden seçimi için ürün sayfasına
+    if ((product.variants?.length ?? 0) > 0) {
+      router.push(`/urunler/${product.slug}`)
+      return
+    }
     if (product.stock === 0) {
       toast.error(`${product.name} şu anda tükendi.`)
       return
@@ -223,7 +228,6 @@ export default function UrunlerContent({
             className="mb-2"
             adimlar={[
               { label: 'Ana Sayfa', href: '/' },
-              { label: cfg.name, href: '/' },
               ...(activeCategoryLabel
                 ? [
                     { label: 'Ürünler', href: `/urunler` },

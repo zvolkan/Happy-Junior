@@ -2,11 +2,19 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useCartStore } from '@/store/cartStore'
+import { useCartStore, itemKey } from '@/store/cartStore'
 import { getFreshCartData } from '@/app/actions/cart'
 import toast from 'react-hot-toast'
 import Icon from '@/components/ui/Icon'
-import { KARGO_LIMIT, TESLIMAT_SURESI, calculateTotals, etkinBirimFiyat } from '@/lib/checkout'
+import {
+  KARGO_LIMIT,
+  TESLIMAT_SURESI,
+  HAVALE_ODEME_SURESI_SAAT,
+  calculateTotals,
+  etkinBirimFiyat,
+  type Teslimat,
+} from '@/lib/checkout'
+import { KART_ODEME_ACIK, SITE_CONFIG } from '@/lib/constants'
 import { ON_BILGILENDIRME, MESAFELI_SATIS, CAYMA_HAKKI } from '@/lib/legal'
 
 type SavedAddress = {
@@ -67,8 +75,8 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
         if (removed.length > 0) {
           toast.error(
             removed.length === 1
-              ? `${removed[0]} artık satışta değil, sepetinizden çıkarıldı.`
-              : `${removed.length} ürün artık satışta değil, sepetinizden çıkarıldı.`,
+              ? `${removed[0]} satışta değil ya da tükendi, sepetinizden çıkarıldı.`
+              : `${removed.length} ürün satışta değil ya da tükendi, sepetinizden çıkarıldı.`,
             { duration: 7000 },
           )
         }
@@ -94,6 +102,10 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
       sum + etkinBirimFiyat(item.product.price, item.product.salePrice) * item.quantity,
     0
   )
+  const [teslimat, setTeslimat] = useState<Teslimat>('kargo')
+  // Kart ödemesi açılana kadar tek seçenek havale/EFT
+  const [odemeYontemi, setOdemeYontemi] = useState<'havale' | 'kart'>('havale')
+
   // ── İndirim kuponu ──
   // Ekranda gösterim için /api/kupon ile doğrulanır; sipariş oluşturulurken
   // sunucu kuponu yeniden doğrular ve indirimi kendisi hesaplar.
@@ -132,7 +144,7 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
   }
 
   // Sepet, ödeme ve sunucu aynı hesabı kullanır
-  const { subtotal, discount, shippingFee: cargoFee, total } = calculateTotals(subtotalRaw, kupon?.percent ?? 0)
+  const { subtotal, discount, shippingFee: cargoFee, total } = calculateTotals(subtotalRaw, kupon?.percent ?? 0, teslimat)
   const indirimliAraToplam = subtotal - discount
 
   const [selectedAddressId, setSelectedAddressId] = useState<string>(
@@ -147,6 +159,7 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
   const [invoiceTaxOffice, setInvoiceTaxOffice] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
 
 
   // Sepet localStorage'dan okunana kadar bekle — aksi hâlde sunucu "Sepetiniz
@@ -213,10 +226,10 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
     setLoading(true)
 
     try {
+      // Fiyat gönderilmez; sunucu veritabanındaki fiyattan hesaplar
       const cartItems = items.map((item: import('@/lib/types').CartItem) => ({
         id: item.product.id,
-        name: item.product.name,
-        price: item.product.salePrice ?? item.product.price,
+        variantId: item.variant?.id,
         quantity: item.quantity,
       }))
 
@@ -238,6 +251,8 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
           brandKey,
           contractApproved,
           couponCode: kupon?.code,
+          odemeYontemi,
+          teslimat,
           invoice: {
             type: invoiceType,
             title: invoiceTitle,
@@ -247,11 +262,18 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
         }),
       })
 
-      const data = (await res.json()) as { error?: string; token?: string }
+      const data = (await res.json()) as { error?: string; token?: string; havale?: boolean; orderNumber?: string }
 
       if (!res.ok) {
-        setError(data.error ?? 'Ödeme başlatılamadı.')
+        setError(data.error ?? 'Sipariş oluşturulamadı.')
         setLoading(false)
+        return
+      }
+
+      // Havale: sipariş oluştu; sepeti boşalt, IBAN sayfasına geç
+      if (data.havale && data.orderNumber) {
+        useCartStore.getState().clearCart()
+        window.location.href = `/odeme/havale/${encodeURIComponent(data.orderNumber)}`
         return
       }
 
@@ -275,7 +297,7 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
 
         <div className="mb-8">
           <h1 className="text-2xl font-bold text-gray-900">Ödeme</h1>
-          <p className="text-gray-500 text-sm mt-0.5">Teslimat adresinizi seçin ve sözleşmeleri onaylayın.</p>
+          <p className="text-gray-500 text-sm mt-0.5">Teslimat şeklini ve adresinizi seçin, sözleşmeleri onaylayın.</p>
         </div>
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -283,9 +305,104 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
           {/* SOL */}
           <div className="lg:col-span-2 space-y-5">
 
+            {/* Teslimat yöntemi */}
+            <fieldset className="bg-white rounded-2xl border border-gray-200 p-6">
+              <legend className="sr-only">Teslimat yöntemi</legend>
+              <h2 className="font-semibold text-gray-900 mb-4">Teslimat</h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {(
+                  [
+                    {
+                      deger: 'kargo',
+                      baslik: 'Kargo ile gönderim',
+                      aciklama: `${TESLIMAT_SURESI} içinde adresinize. ${KARGO_LIMIT} TL ve üzeri ücretsiz.`,
+                    },
+                    {
+                      deger: 'magaza',
+                      baslik: 'Mağazadan teslim al',
+                      aciklama: `${SITE_CONFIG.address} · Kargo ücreti yok. Hazır olunca sizi arıyoruz.`,
+                    },
+                  ] as const
+                ).map((t) => (
+                  <label
+                    key={t.deger}
+                    className={`flex cursor-pointer gap-3 rounded-xl border-2 p-4 transition-colors ${
+                      teslimat === t.deger ? 'border-gray-900 bg-gray-50' : 'border-gray-200 hover:border-gray-300'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="teslimat"
+                      value={t.deger}
+                      checked={teslimat === t.deger}
+                      onChange={() => setTeslimat(t.deger)}
+                      className="mt-0.5 h-4 w-4 text-gray-900 focus:ring-gray-900"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-gray-900">{t.baslik}</span>
+                      <span className="mt-0.5 block text-xs text-gray-500">{t.aciklama}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+
+            {/* Ödeme yöntemi */}
+            <fieldset className="bg-white rounded-2xl border border-gray-200 p-6">
+              <legend className="sr-only">Ödeme yöntemi</legend>
+              <h2 className="font-semibold text-gray-900 mb-4">Ödeme</h2>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label
+                  className={`flex cursor-pointer gap-3 rounded-xl border-2 p-4 ${
+                    odemeYontemi === 'havale' ? 'border-gray-900 bg-gray-50' : 'border-gray-200'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="odeme"
+                    value="havale"
+                    checked={odemeYontemi === 'havale'}
+                    onChange={() => setOdemeYontemi('havale')}
+                    className="mt-0.5 h-4 w-4 text-gray-900 focus:ring-gray-900"
+                  />
+                  <span>
+                    <span className="block text-sm font-semibold text-gray-900">Havale / EFT</span>
+                    <span className="mt-0.5 block text-xs text-gray-500">
+                      Siparişten sonra IBAN gösterilir. Ödeme hesabımıza geçince siparişiniz onaylanır.
+                    </span>
+                  </span>
+                </label>
+                {KART_ODEME_ACIK && (
+                  <label
+                    className={`flex cursor-pointer gap-3 rounded-xl border-2 p-4 ${
+                      odemeYontemi === 'kart' ? 'border-gray-900 bg-gray-50' : 'border-gray-200'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="odeme"
+                      value="kart"
+                      checked={odemeYontemi === 'kart'}
+                      onChange={() => setOdemeYontemi('kart')}
+                      className="mt-0.5 h-4 w-4 text-gray-900 focus:ring-gray-900"
+                    />
+                    <span>
+                      <span className="block text-sm font-semibold text-gray-900">Kredi / Banka Kartı</span>
+                      <span className="mt-0.5 block text-xs text-gray-500">iyzico güvencesiyle, taksit seçenekli.</span>
+                    </span>
+                  </label>
+                )}
+              </div>
+            </fieldset>
+
             {/* Adres */}
             <div className="bg-white rounded-2xl border border-gray-200 p-6">
-              <h2 className="font-semibold text-gray-900 mb-4">Teslimat Adresi</h2>
+              <h2 className="font-semibold text-gray-900 mb-1">{teslimat === 'magaza' ? 'Adres ve İletişim' : 'Teslimat Adresi'}</h2>
+              {teslimat === 'magaza' ? (
+                <p className="text-xs text-gray-500 mb-4">Fatura ve sizi aramamız için kullanılır; ürün mağazadan teslim edilir.</p>
+              ) : (
+                <div className="mb-3" />
+              )}
 
               {addresses.length === 0 ? (
                 <div className="text-center py-6">
@@ -547,11 +664,12 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
 
               <div className="space-y-2 mb-4 max-h-48 overflow-y-auto">
                 {items.map((item: import('@/lib/types').CartItem) => {
-                  const price = item.product.salePrice ?? item.product.price
+                  const price = etkinBirimFiyat(item.product.price, item.product.salePrice)
                   return (
-                    <div key={item.product.id} className="flex justify-between text-sm gap-2">
+                    <div key={itemKey(item)} className="flex justify-between text-sm gap-2">
                       <span className="text-gray-600 truncate flex-1">
                         {item.product.name}
+                        {item.variant && <span className="text-gray-500"> · {item.variant.label}</span>}
                         <span className="text-gray-400 ml-1">×{item.quantity}</span>
                       </span>
                       <span className="font-medium text-gray-900 whitespace-nowrap flex-shrink-0">
@@ -576,12 +694,12 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
                   </div>
                 )}
                 <div className="flex justify-between text-gray-600">
-                  <span>Kargo</span>
+                  <span>{teslimat === 'magaza' ? 'Teslimat' : 'Kargo'}</span>
                   <span className={cargoFee === 0 ? 'text-green-600 font-medium' : ''}>
-                    {cargoFee === 0 ? 'Ücretsiz' : formatPrice(cargoFee)}
+                    {teslimat === 'magaza' ? 'Mağazadan' : cargoFee === 0 ? 'Ücretsiz' : formatPrice(cargoFee)}
                   </span>
                 </div>
-                {indirimliAraToplam < KARGO_LIMIT && (
+                {teslimat === 'kargo' && indirimliAraToplam < KARGO_LIMIT && (
                   <p className="text-xs text-blue-600 bg-blue-50 rounded-lg px-2.5 py-1.5">
                     {formatPrice(KARGO_LIMIT - indirimliAraToplam)} daha ekleyin, kargo ücretsiz!
                   </p>
@@ -665,24 +783,26 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
                 {loading ? (
                   <>
                     <span className="inline-block w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    Ödeme Başlatılıyor…
+                    {odemeYontemi === 'havale' ? 'Sipariş Oluşturuluyor…' : 'Ödeme Başlatılıyor…'}
                   </>
                 ) : (
                   <>
                     <Icon name="kilit" className="w-4 h-4" />
-                    Güvenli Ödemeye Geç
+                    {odemeYontemi === 'havale' ? 'Siparişi Tamamla' : 'Güvenli Ödemeye Geç'}
                   </>
                 )}
               </button>
 
               {!contractApproved && (
                 <p className="text-xs text-amber-600 text-center mt-2">
-                  Ödeme için sözleşmeleri onaylayın
+                  Devam etmek için sözleşmeleri onaylayın
                 </p>
               )}
 
               <p className="text-xs text-gray-400 text-center mt-2">
-                İyzico güvencesiyle korunan ödeme
+                {odemeYontemi === 'havale'
+                  ? `IBAN bilgileri bir sonraki sayfada ve e-postanızda. ${HAVALE_ODEME_SURESI_SAAT} saat içinde ödeme yapılmalı.`
+                  : 'İyzico güvencesiyle korunan ödeme'}
               </p>
             </div>
           </div>

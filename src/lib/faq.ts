@@ -1,3 +1,4 @@
+import { HAVALE_ODEME_SURESI_SAAT } from '@/lib/checkout'
 import { SITE_CONFIG, BRAND } from '@/lib/constants'
 import type { BrandKey } from '@/lib/types'
 
@@ -26,7 +27,7 @@ export const GENEL_SSS: readonly SssMaddesi[] = [
   {
     question: 'Ödememi yaptıktan sonra ne oluyor?',
     answer:
-      'Ödemeniz hesabımıza geçtiğinde siparişiniz onaylanır ve hazırlanmaya başlar. Dekontunuzu WhatsApp’tan iletirseniz onay daha hızlı olur. 24 saat içinde ödemesi yapılmayan siparişler otomatik olarak iptal edilir.',
+      `Ödemeniz hesabımıza geçtiğinde siparişiniz onaylanır ve hazırlanmaya başlar. Dekontunuzu WhatsApp’tan iletirseniz onay daha hızlı olur. ${HAVALE_ODEME_SURESI_SAAT} saat içinde ödemesi yapılmayan siparişler otomatik olarak iptal edilir.`,
   },
   {
     question: 'Doğru bedeni nasıl seçerim?',

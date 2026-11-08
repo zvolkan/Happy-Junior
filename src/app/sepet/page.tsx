@@ -4,7 +4,8 @@ import { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import toast from 'react-hot-toast'
 import { useCart } from '@/hooks/useCart'
-import { useCartStore } from '@/store/cartStore'
+import { useCartStore, itemKey } from '@/store/cartStore'
+import { etkinBirimFiyat } from '@/lib/checkout'
 import { formatPrice, cn } from '@/lib/utils'
 import { ShoppingCart, Trash2, Plus, Minus, ArrowRight, ArrowLeft, Package } from 'lucide-react'
 import { KARGO_LIMIT as CARGO_THRESHOLD, calculateTotals } from '@/lib/checkout'
@@ -126,11 +127,14 @@ export default function SepetPage() {
           {/* Cart Items */}
           <div className="lg:col-span-2 space-y-4">
             {items.map((item) => {
-              const price = item.product.salePrice ?? item.product.price
+              const price = etkinBirimFiyat(item.product.price, item.product.salePrice)
               const lineTotal = price * item.quantity
+              const key = itemKey(item)
+              // Bedenli satırda tavan bedenin stoğu
+              const satirStok = item.variant ? item.variant.stock : item.product.stock
               return (
                 <div
-                  key={item.product.id}
+                  key={key}
                   className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 flex gap-4"
                 >
                   {/* Image placeholder */}
@@ -153,8 +157,10 @@ export default function SepetPage() {
                         <h3 className="font-semibold text-gray-900 text-sm truncate">
                           {item.product.name}
                         </h3>
-                        {item.product.unit && (
-                          <p className="text-xs text-gray-400 mt-0.5">{item.product.unit}</p>
+                        {item.variant && (
+                          <p className="text-xs text-gray-500 mt-0.5">
+                            Beden: <span className="font-semibold text-gray-700">{item.variant.label}</span>
+                          </p>
                         )}
                         <p className="text-sm font-medium text-brand-600 mt-1">
                           {formatPrice(price)}
@@ -166,7 +172,7 @@ export default function SepetPage() {
                         </p>
                       </div>
                       <button
-                        onClick={() => removeItem(item.product.id)}
+                        onClick={() => removeItem(key)}
                         className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors flex-shrink-0"
                         aria-label="Ürünü kaldır"
                       >
@@ -180,8 +186,8 @@ export default function SepetPage() {
                         <button
                           onClick={() =>
                             item.quantity > 1
-                              ? updateQuantity(item.product.id, item.quantity - 1)
-                              : removeItem(item.product.id)
+                              ? updateQuantity(key, item.quantity - 1)
+                              : removeItem(key)
                           }
                           className="p-2 hover:bg-gray-50 transition-colors"
                           aria-label="Azalt"
@@ -193,11 +199,11 @@ export default function SepetPage() {
                         </span>
                         <button
                           onClick={() =>
-                            item.quantity < item.product.stock
-                              ? updateQuantity(item.product.id, item.quantity + 1)
+                            item.quantity < satirStok
+                              ? updateQuantity(key, item.quantity + 1)
                               : undefined
                           }
-                          disabled={item.quantity >= item.product.stock}
+                          disabled={item.quantity >= satirStok}
                           className="p-2 hover:bg-gray-50 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                           aria-label="Artır"
                         >

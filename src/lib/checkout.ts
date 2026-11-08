@@ -19,6 +19,21 @@ export const KARGO_UCRETI = 29.9
  */
 export const TESLIMAT_SURESI = '2-5 iş günü'
 
+/** Teslimat yöntemi: kargo ya da müşterinin mağazadan kendisinin alması */
+export type Teslimat = 'kargo' | 'magaza'
+
+export function teslimatOku(deger: unknown): Teslimat {
+  return deger === 'magaza' ? 'magaza' : 'kargo'
+}
+
+/**
+ * Havale/EFT siparişinde ödeme için tanınan süre. Süre dolunca sipariş
+ * otomatik iptal edilir ve ayrılan stok serbest kalır (bkz. stale-orders.ts).
+ * Hafta sonu verilen siparişte müşteri pazartesiye kalabildiği için kart
+ * ödemesindeki 24 saatten uzun.
+ */
+export const HAVALE_ODEME_SURESI_SAAT = 48
+
 
 /** Fiyatları 2 haneye yuvarla — kayan nokta artıklarını temizler */
 export function money(value: number): number {
@@ -96,12 +111,17 @@ export interface OrderTotals {
  * girilince müşteri 468 TL öder ve kargo ücreti eklenir. Sepet ve ödeme
  * ekranı bunu aynı fonksiyonla hesapladığı için müşteri farkı önceden görür.
  */
-export function calculateTotals(subtotal: number, discountPercent = 0): OrderTotals {
+export function calculateTotals(
+  subtotal: number,
+  discountPercent = 0,
+  teslimat: Teslimat = 'kargo',
+): OrderTotals {
   const sub = money(subtotal)
   const oran = Number.isFinite(discountPercent) ? Math.min(Math.max(discountPercent, 0), 90) : 0
   const discount = money((sub * oran) / 100)
   const indirimli = money(sub - discount)
-  const shippingFee = calculateShipping(indirimli)
+  // Mağazadan teslimde kargo ücreti yok
+  const shippingFee = teslimat === 'magaza' ? 0 : calculateShipping(indirimli)
   return {
     subtotal: sub,
     discount,

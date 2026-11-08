@@ -53,8 +53,10 @@ export default function RepeatOrderButton({ orderId, brandKey }: Props) {
             sku: '',
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
+            variants: item.product.variants.map((v) => ({ id: v.id, label: v.label, stock: v.stockQuantity })),
           },
-          item.quantity
+          item.quantity,
+          item.beden,
         )
       })
 

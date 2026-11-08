@@ -150,8 +150,8 @@ export interface Category {
 export interface CartItem {
   product: Product;
   quantity: number;
-  /** Seçilen beden/yaş. Varyasyonu olan üründe zorunlu (sepete eklerken denetlenecek). */
-  variant?: { id: string; label: string };
+  /** Seçilen beden/yaş. Bedenli üründe zorunlu; sunucu siparişte yeniden denetler. */
+  variant?: { id: string; label: string; stock: number };
 }
 
 // ─── SİPARİŞ DURUMU ──────────────────────────────────────────────────────────

@@ -69,6 +69,12 @@ const LIST_INCLUDE = {
     take: 2,
     select: { url: true, altText: true, isPrimary: true },
   },
+  // Kartta "Beden seç" düğmesi için yalnızca bedenin varlığı ve stoğu gerekiyor
+  variants: {
+    where: { isActive: true },
+    orderBy: { sortOrder: 'asc' },
+    select: { id: true, label: true, stockQuantity: true },
+  },
 } as const
 
 type ListRow = {
@@ -98,6 +104,7 @@ type ListRow = {
     sortOrder: number
     parentId: number | null
   }
+  variants: { id: string; label: string; stockQuantity: number }[]
   images: { url: string; altText: string | null; isPrimary: boolean }[]
 }
 
@@ -126,6 +133,7 @@ function toListProduct(row: ListRow): Product {
     sku: row.sku ?? '',
     unit: row.unit,
     stock: row.stockQuantity,
+    variants: row.variants.map((v) => ({ id: v.id, label: v.label, stock: v.stockQuantity })),
     isFeatured: row.isFeatured,
     isActive: row.isActive,
     rating: Number(row.rating),

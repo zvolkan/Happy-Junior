@@ -3,7 +3,7 @@
 import { cookies, headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { revalidatePath } from 'next/cache'
-import { prisma } from '@/lib/db'
+import { prisma, type TransactionClient } from '@/lib/db'
 import { BRAND } from '@/lib/constants'
 import { slugify } from '@/lib/utils'
 import { deleteProductImage, getSignedUploadUrl } from '@/lib/supabase-admin'
@@ -182,6 +182,7 @@ export async function getProductForEdit(id: string) {
       images: { orderBy: [{ isPrimary: 'desc' }, { sortOrder: 'asc' }] },
       specs: { orderBy: { sortOrder: 'asc' } },
       tags: { include: { tag: true } },
+      variants: { where: { isActive: true }, orderBy: { sortOrder: 'asc' } },
     },
   })
 }
@@ -222,8 +223,45 @@ export type ProductActionResult = { ok: false; error: string }
 
 const YENI = 'yeni'
 
+/** Formdaki beden satırı; `id` mevcut bedende dolu, yenisinde boş */
+type BedenGirdisi = { id: string | null; label: string; stock: number }
+
+/**
+ * Beden listesini okur. Boş liste = bedensiz ürün (stok tek kalem).
+ * Hata varsa mesaj döner.
+ */
+function bedenleriOku(formData: FormData): BedenGirdisi[] | string {
+  let ham: unknown
+  try {
+    ham = JSON.parse((formData.get('variants') as string) || '[]')
+  } catch {
+    return 'Beden listesi okunamadı.'
+  }
+  if (!Array.isArray(ham)) return 'Beden listesi okunamadı.'
+  if (ham.length > 40) return 'En fazla 40 beden eklenebilir.'
+
+  const sonuc: BedenGirdisi[] = []
+  const gorulen = new Set<string>()
+  for (const satir of ham as { id?: unknown; label?: unknown; stock?: unknown }[]) {
+    const label = String(satir?.label ?? '').trim().replace(/\s+/g, ' ')
+    if (!label) continue // boş bırakılan satır yok sayılır
+    if (label.length > 60) return `"${label.slice(0, 20)}…" beden adı çok uzun.`
+    const anahtar = label.toLocaleLowerCase('tr-TR')
+    if (gorulen.has(anahtar)) return `"${label}" bedeni iki kez yazılmış.`
+    gorulen.add(anahtar)
+    const stock = Number(satir?.stock ?? 0)
+    if (!Number.isInteger(stock) || stock < 0 || stock > 100000) {
+      return `"${label}" bedeninin stoğu 0 veya daha büyük bir tam sayı olmalı.`
+    }
+    sonuc.push({ id: typeof satir?.id === 'string' && satir.id ? satir.id : null, label, stock })
+  }
+  return sonuc
+}
+
 /** Doğrulama hatasında mesajı, başarıda ayrıştırılmış girdiyi döner */
-function parseProductForm(formData: FormData): { input: ProductInput; kategori: KategoriSecimi } | string {
+function parseProductForm(
+  formData: FormData,
+): { input: ProductInput; kategori: KategoriSecimi; bedenler: BedenGirdisi[] } | string {
   const metin = (key: string) => ((formData.get(key) as string | null) ?? '').trim()
   const num = (key: string): number => {
     const value = Number(metin(key))
@@ -272,13 +310,18 @@ function parseProductForm(formData: FormData): { input: ProductInput; kategori: 
     salePrice = value
   }
 
-  const stockQuantity = stockRaw ? Number(stockRaw) : 0
+  const bedenler = bedenleriOku(formData)
+  if (typeof bedenler === 'string') return bedenler
+
+  // Bedenli üründe ürün stoğu bedenlerin toplamıdır; formdaki tek stok alanı yok sayılır
+  const stockQuantity = bedenler.length > 0 ? bedenler.reduce((t, b) => t + b.stock, 0) : stockRaw ? Number(stockRaw) : 0
   if (!Number.isInteger(stockQuantity) || stockQuantity < 0) {
     return 'Stok adedi 0 veya daha büyük bir tam sayı olmalıdır.'
   }
 
   return {
     kategori,
+    bedenler,
     input: {
       name,
       price,
@@ -412,7 +455,7 @@ export async function createProduct(formData: FormData): Promise<ProductActionRe
 
   const parsed = parseProductForm(formData)
   if (typeof parsed === 'string') return { ok: false, error: parsed }
-  const { input, kategori } = parsed
+  const { input, kategori, bedenler } = parsed
   const gorseller = gorselAdresleri(formData)
 
   try {
@@ -432,6 +475,9 @@ export async function createProduct(formData: FormData): Promise<ProductActionRe
             brandId,
             categoryId,
             sku: await siradakiUrunKodu(),
+            variants: bedenler.length
+              ? { create: bedenler.map((b, i) => ({ label: b.label, stockQuantity: b.stock, sortOrder: i })) }
+              : undefined,
             images: gorseller.length
               ? {
                   create: gorseller.map((url, i) => ({
@@ -462,6 +508,49 @@ export async function createProduct(formData: FormData): Promise<ProductActionRe
   redirect('/admin/urunler')
 }
 
+/**
+ * Ürünün bedenlerini formdakiyle eşitler: mevcutlar güncellenir, yeniler
+ * eklenir, listeden çıkarılanlar silinir. Siparişte geçen beden silinmez,
+ * pasife alınır — sipariş geçmişi ve iadeler o kayda bağlı.
+ */
+async function bedenleriEsitle(tx: TransactionClient, productId: string, bedenler: BedenGirdisi[]) {
+  const mevcut = await tx.productVariant.findMany({
+    where: { productId },
+    select: { id: true, label: true, _count: { select: { orderItems: true } } },
+  })
+  const mevcutIdler = new Set(mevcut.map((m) => m.id))
+  const kalanIdler = new Set<string>()
+
+  // Aynı adda pasif bir beden varsa yeni satır onu canlandırır (benzersiz ad kısıtı)
+  const adla = new Map(mevcut.map((m) => [m.label.toLocaleLowerCase('tr-TR'), m.id]))
+
+  for (const [sira, b] of bedenler.entries()) {
+    const id = b.id && mevcutIdler.has(b.id) ? b.id : adla.get(b.label.toLocaleLowerCase('tr-TR')) ?? null
+    if (id) {
+      kalanIdler.add(id)
+      await tx.productVariant.update({
+        where: { id },
+        data: { label: b.label, stockQuantity: b.stock, sortOrder: sira, isActive: true },
+      })
+    } else {
+      const yeni = await tx.productVariant.create({
+        data: { productId, label: b.label, stockQuantity: b.stock, sortOrder: sira },
+        select: { id: true },
+      })
+      kalanIdler.add(yeni.id)
+    }
+  }
+
+  for (const m of mevcut) {
+    if (kalanIdler.has(m.id)) continue
+    if (m._count.orderItems > 0) {
+      await tx.productVariant.update({ where: { id: m.id }, data: { isActive: false, stockQuantity: 0 } })
+    } else {
+      await tx.productVariant.delete({ where: { id: m.id } })
+    }
+  }
+}
+
 // ─── UPDATE ───────────────────────────────────────────────────────────────────
 
 /**
@@ -481,12 +570,16 @@ export async function updateProduct(
 
   const parsed = parseProductForm(formData)
   if (typeof parsed === 'string') return { ok: false, error: parsed }
-  const { input, kategori } = parsed
+  const { input, kategori, bedenler } = parsed
 
   try {
     const categoryId = await kategoriCoz(kategori, await magazaBrandId())
     if (typeof categoryId === 'string') return { ok: false, error: categoryId }
-    await prisma.product.update({ where: { id }, data: { ...input, categoryId } })
+
+    await prisma.$transaction(async (tx: TransactionClient) => {
+      await tx.product.update({ where: { id }, data: { ...input, categoryId } })
+      await bedenleriEsitle(tx, id, bedenler)
+    })
   } catch (error) {
     console.error('[admin] ürün güncellenemedi:', id, error)
     return { ok: false, error: friendlyPrismaError(error) }

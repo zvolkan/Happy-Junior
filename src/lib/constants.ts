@@ -117,6 +117,13 @@ export const SITE_CONFIG = {
 };
 
 /**
+ * Kartla ödeme (iyzico). Mağazanın iyzico üye iş yeri başvurusu onaylanıp
+ * anahtarlar tanımlanana kadar KAPALI; ödeme sayfası yalnızca havale/EFT
+ * sunar ve sunucu kart isteğini reddeder.
+ */
+export const KART_ODEME_ACIK = false
+
+/**
  * Havale/EFT ödeme bilgileri. Sipariş onay sayfasında ve e-postasında gösterilir.
  * Boş bırakılan hesaplar gösterilmez.
  * TODO(müşteri): banka adı, hesap sahibi ve IBAN.

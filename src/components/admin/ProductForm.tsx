@@ -17,6 +17,22 @@ type Category = { id: number; name: string; parentId?: number | null }
 /** Açılır listede "Diğer (yeni kategori)" seçeneğinin değeri */
 const YENI = 'yeni'
 
+/** Tek tıkla eklenen hazır beden grupları */
+const HAZIR_BEDENLER: { ad: string; bedenler: string[] }[] = [
+  { ad: 'Bebek (ay)', bedenler: ['0-3 Ay', '3-6 Ay', '6-9 Ay', '9-12 Ay', '12-18 Ay', '18-24 Ay'] },
+  { ad: 'Çocuk (yaş)', bedenler: ['2 Yaş', '3 Yaş', '4 Yaş', '5 Yaş', '6 Yaş', '7 Yaş', '8 Yaş'] },
+  { ad: 'Genç (yaş)', bedenler: ['9 Yaş', '10 Yaş', '11 Yaş', '12 Yaş', '13 Yaş', '14 Yaş', '15 Yaş'] },
+]
+
+type BedenSatiri = { anahtar: string; id: string | null; label: string; stock: string }
+let bedenSayaci = 0
+const yeniBeden = (label = '', stock = '0', id: string | null = null): BedenSatiri => ({
+  anahtar: `b${++bedenSayaci}`,
+  id,
+  label,
+  stock,
+})
+
 interface ProductFormProps {
   categories: Category[]
   /**
@@ -36,6 +52,8 @@ interface ProductFormProps {
     vatRate?: number
     isActive?: boolean
     isFeatured?: boolean
+    /** Mevcut bedenler (düzenlemede) */
+    variants?: { id: string; label: string; stock: number }[]
   }
   submitLabel?: string
   /**
@@ -84,6 +102,24 @@ export default function ProductForm({
 
   // Yeni ana kategoride alt kategori de yeni olmak zorunda
   const altYeni = ana === YENI || alt === YENI
+
+  // ── Bedenler ──────────────────────────────────────────────────────────────
+  const [bedenler, setBedenler] = useState<BedenSatiri[]>(() =>
+    (defaultValues.variants ?? []).map((v) => yeniBeden(v.label, String(v.stock), v.id)),
+  )
+  const bedenli = bedenler.some((b) => b.label.trim())
+  const bedenToplami = bedenler.reduce((t, b) => t + (b.label.trim() ? Math.max(0, Number(b.stock) || 0) : 0), 0)
+
+  const bedenGuncelle = (anahtar: string, alanAdi: 'label' | 'stock', deger: string) =>
+    setBedenler((l) => l.map((b) => (b.anahtar === anahtar ? { ...b, [alanAdi]: deger } : b)))
+
+  const hazirEkle = (liste: string[]) =>
+    setBedenler((l) => {
+      const var_ = new Set(l.map((b) => b.label.trim().toLocaleLowerCase('tr-TR')))
+      const eklenecek = liste.filter((ad) => !var_.has(ad.toLocaleLowerCase('tr-TR'))).map((ad) => yeniBeden(ad))
+      // Boş bırakılmış satırları temizle, hazır grubu sona ekle
+      return [...l.filter((b) => b.label.trim() || b.id), ...eklenecek]
+    })
 
   // ── Görseller (yalnızca yeni üründe; düzenlemede ImageManager) ───────────
   const [gorseller, setGorseller] = useState<Yuklenen[]>([])
@@ -144,6 +180,14 @@ export default function ProductForm({
     formData.set('isActive', aktif ? 'true' : 'false')
     formData.set('isFeatured', oneCikan ? 'true' : 'false')
     formData.set('imageUrls', JSON.stringify(gorseller.filter((g) => g.url).map((g) => g.url)))
+    formData.set(
+      'variants',
+      JSON.stringify(
+        bedenler
+          .filter((b) => b.label.trim())
+          .map((b) => ({ id: b.id, label: b.label.trim(), stock: Number(b.stock) || 0 })),
+      ),
+    )
     formData.delete('gorselDosya')
 
     setSubmitError(null)
@@ -310,7 +354,7 @@ export default function ProductForm({
 
       {/* ── Fiyat & Stok ── */}
       <section className="bg-white rounded-xl shadow-sm p-6 space-y-5">
-        <h2 className="font-semibold text-gray-800 text-base border-b pb-3">Fiyat & Stok</h2>
+        <h2 className="font-semibold text-gray-800 text-base border-b pb-3">Fiyat, Stok ve Bedenler</h2>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
           <div>
             <label htmlFor="urun-price" className={etiket}>Fiyat (₺) *</label>
@@ -341,17 +385,93 @@ export default function ProductForm({
           </div>
           <div>
             <label htmlFor="urun-stockQuantity" className={etiket}>Stok Adedi *</label>
-            <input
-              id="urun-stockQuantity"
-              name="stockQuantity"
-              type="number"
-              min="0"
-              required
-              inputMode="numeric"
-              defaultValue={defaultValues.stock ?? 0}
-              className={alan}
-            />
+            {bedenli ? (
+              <p id="urun-stockQuantity" className="px-3 py-2 rounded-lg bg-gray-50 text-sm text-gray-700">
+                {bedenToplami} <span className="text-gray-400">(bedenlerin toplamı)</span>
+              </p>
+            ) : (
+              <input
+                id="urun-stockQuantity"
+                name="stockQuantity"
+                type="number"
+                min="0"
+                required
+                inputMode="numeric"
+                defaultValue={defaultValues.stock ?? 0}
+                className={alan}
+              />
+            )}
           </div>
+        </div>
+
+        {/* ── Bedenler ── */}
+        <div className="border-t pt-5 space-y-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold text-gray-800">
+              Beden / Yaş
+              <span className="ml-1.5 text-xs font-normal text-gray-400">
+                (boş bırakılırsa ürün bedensiz satılır; bedenli üründe müşteri beden seçmeden sepete ekleyemez)
+              </span>
+            </h3>
+            <div className="flex flex-wrap gap-2">
+              {HAZIR_BEDENLER.map((g) => (
+                <button
+                  key={g.ad}
+                  type="button"
+                  onClick={() => hazirEkle(g.bedenler)}
+                  className="rounded-full border border-gray-300 px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  + {g.ad}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {bedenler.length > 0 && (
+            <div className="space-y-2">
+              <div className="grid grid-cols-[1fr_7rem_2rem] gap-2 text-xs font-medium text-gray-500">
+                <span>Beden</span>
+                <span>Stok</span>
+                <span />
+              </div>
+              {bedenler.map((b, i) => (
+                <div key={b.anahtar} className="grid grid-cols-[1fr_7rem_2rem] gap-2 items-center">
+                  <input
+                    value={b.label}
+                    onChange={(e) => bedenGuncelle(b.anahtar, 'label', e.target.value)}
+                    maxLength={60}
+                    aria-label={`${i + 1}. beden adı`}
+                    className={alan}
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    value={b.stock}
+                    onChange={(e) => bedenGuncelle(b.anahtar, 'stock', e.target.value)}
+                    aria-label={`${b.label || `${i + 1}. beden`} stoğu`}
+                    className={alan}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setBedenler((l) => l.filter((x) => x.anahtar !== b.anahtar))}
+                    aria-label={`${b.label || `${i + 1}. beden`} satırını sil`}
+                    className="h-8 w-8 rounded-lg text-lg leading-none text-gray-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setBedenler((l) => [...l, yeniBeden()])}
+            className="text-sm font-medium text-brand-700 hover:text-brand-800"
+          >
+            + Beden ekle
+          </button>
         </div>
       </section>
 

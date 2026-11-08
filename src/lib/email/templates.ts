@@ -1,4 +1,6 @@
-import { SITE_CONFIG } from '@/lib/constants'
+import { SITE_CONFIG, HAVALE_HESAPLARI, BRAND } from '@/lib/constants'
+import { HAVALE_ODEME_SURESI_SAAT } from '@/lib/checkout'
+import { telefonGoster } from '@/lib/utils'
 import { getSiteUrl } from '@/lib/site-url'
 
 /**
@@ -43,7 +45,7 @@ function layout(title: string, bodyHtml: string): string {
              görsel yüklenmese bile başlık okunur kalıyor.
              DİKKAT: bu blok bir şablon dizesinin (template literal) içinde;
              yorum metninde ters tırnak KULLANMAYIN, dizeyi kapatır. -->
-        <tr><td style="background:#52392a;padding:18px 28px;">
+        <tr><td style="background:#E92E72;padding:18px 28px;">
           <span style="font-family:Arial,sans-serif;font-size:22px;font-weight:800;color:#ffffff;">Happy Junior</span>
         </td></tr>
 
@@ -86,6 +88,8 @@ export interface OrderEmailItem {
   quantity: number
   unit: string
   totalPrice: number
+  /** Bedenli üründe seçilen beden */
+  variantLabel?: string | null
 }
 
 export interface OrderEmailData {
@@ -109,6 +113,9 @@ export interface OrderEmailData {
   shipLine2?: string | null
   shipDistrict: string
   shipCity: string
+  /** 'magaza' ise kargo yok, müşteri mağazadan alır */
+  teslimat?: 'kargo' | 'magaza'
+  paymentMethod?: string | null
 }
 
 function itemRows(items: OrderEmailItem[]): string {
@@ -118,7 +125,7 @@ function itemRows(items: OrderEmailItem[]): string {
         <td style="padding:10px 0;border-bottom:1px solid #f4f4f5;font-size:14px;">
           ${escapeHtml(item.name)}
           <span style="display:block;color:#a1a1aa;font-size:12px;margin-top:2px;">
-            ${item.quantity} ${escapeHtml(item.unit)}
+            ${item.variantLabel ? `Beden: ${escapeHtml(item.variantLabel)} · ` : ''}${item.quantity} ${escapeHtml(item.unit)}
           </span>
         </td>
         <td align="right" style="padding:10px 0;border-bottom:1px solid #f4f4f5;font-size:14px;white-space:nowrap;">
@@ -144,9 +151,9 @@ function totalsRows(data: OrderEmailData): string {
         : ''
     }
     <tr>
-      <td style="padding:4px 0;font-size:14px;color:#71717a;">Kargo</td>
+      <td style="padding:4px 0;font-size:14px;color:#71717a;">${data.teslimat === 'magaza' ? 'Teslimat' : 'Kargo'}</td>
       <td align="right" style="padding:4px 0;font-size:14px;">${
-        data.shippingFee === 0 ? 'Ücretsiz' : money(data.shippingFee)
+        data.teslimat === 'magaza' ? 'Mağazadan teslim' : data.shippingFee === 0 ? 'Ücretsiz' : money(data.shippingFee)
       }</td>
     </tr>
     <tr>
@@ -160,6 +167,18 @@ function totalsRows(data: OrderEmailData): string {
 }
 
 function addressBlock(data: OrderEmailData): string {
+  if (data.teslimat === 'magaza') {
+    return `<div style="background:#fafafa;border-radius:12px;padding:16px;margin-top:24px;">
+    <p style="margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#a1a1aa;font-weight:600;">
+      Mağazadan Teslim
+    </p>
+    <p style="margin:0;font-size:14px;line-height:1.7;color:#3f3f46;">
+      Siparişiniz hazır olduğunda sizi arayacağız.<br />
+      ${escapeHtml(SITE_CONFIG.address)}<br />
+      ${escapeHtml(SITE_CONFIG.workingHours)}
+    </p>
+  </div>`
+  }
   return `<div style="background:#fafafa;border-radius:12px;padding:16px;margin-top:24px;">
     <p style="margin:0 0 8px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#a1a1aa;font-weight:600;">
       Teslimat Adresi
@@ -183,9 +202,12 @@ export function orderConfirmationEmail(data: OrderEmailData) {
     `
     <p style="margin:0 0 6px;font-size:20px;font-weight:700;">Siparişiniz alındı</p>
     <p style="margin:0 0 20px;font-size:14px;color:#52525b;line-height:1.7;">
-      Merhaba ${escapeHtml(data.customerName)}, ödemeniz başarıyla tamamlandı.
-      Siparişiniz hazırlanmaya alındı; kargoya verildiğinde takip numarasını
-      e-posta ile göndereceğiz.
+      Merhaba ${escapeHtml(data.customerName)}, ödemeniz ${data.paymentMethod === 'havale' ? 'hesabımıza ulaştı' : 'başarıyla tamamlandı'}.
+      ${
+        data.teslimat === 'magaza'
+          ? 'Siparişiniz hazırlanıyor; mağazadan teslim almaya hazır olduğunda sizi arayacağız.'
+          : 'Siparişiniz hazırlanmaya alındı; kargoya verildiğinde takip numarasını e-posta ile göndereceğiz.'
+      }
     </p>
 
     <p style="margin:0 0 4px;font-size:12px;color:#a1a1aa;">SİPARİŞ NUMARASI</p>
@@ -212,17 +234,102 @@ export function orderConfirmationEmail(data: OrderEmailData) {
   const text = [
     `Siparişiniz alındı — ${data.orderNo}`,
     '',
-    ...data.items.map((i) => `${i.name} × ${i.quantity} ${i.unit} — ${money(i.totalPrice)}`),
+    ...data.items.map(
+      (i) => `${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} ${i.unit} — ${money(i.totalPrice)}`,
+    ),
     '',
     `Ara toplam: ${money(data.subtotal)}`,
     ...(data.discount ? [`İndirim${data.couponCode ? ` (${data.couponCode})` : ''}: -${money(data.discount)}`] : []),
-    `Kargo: ${data.shippingFee === 0 ? 'Ücretsiz' : money(data.shippingFee)}`,
+    data.teslimat === 'magaza'
+      ? 'Teslimat: Mağazadan teslim'
+      : `Kargo: ${data.shippingFee === 0 ? 'Ücretsiz' : money(data.shippingFee)}`,
     `Toplam: ${money(data.total)} (KDV dahil)`,
     '',
     `Siparişleriniz: ${siteUrl}/hesabim/siparislerim`,
   ].join('\n')
 
   return { subject: `Siparişiniz alındı — ${data.orderNo}`, html, text }
+}
+
+// ─── 1b. Havale bekleniyor ───────────────────────────────────────────────────
+
+/** Havale/EFT hesap bilgisi kutusu (e-posta) */
+function havaleBlock(data: OrderEmailData): string {
+  const hesaplar = HAVALE_HESAPLARI.length
+    ? HAVALE_HESAPLARI.map(
+        (h) => `<p style="margin:0 0 10px;font-size:14px;line-height:1.6;color:#3f3f46;">
+          <strong>${escapeHtml(h.banka)}</strong><br />
+          ${escapeHtml(h.hesapSahibi)}<br />
+          <span style="font-family:ui-monospace,Menlo,monospace;font-size:15px;font-weight:600;letter-spacing:.02em;">${escapeHtml(h.iban)}</span>
+        </p>`,
+      ).join('')
+    : `<p style="margin:0 0 10px;font-size:14px;line-height:1.6;color:#3f3f46;">
+        Hesap bilgilerimiz için WhatsApp'tan ${escapeHtml(telefonGoster(BRAND.telefon))} numarasına yazabilirsiniz.
+      </p>`
+
+  return `<div style="background:#fff7ed;border:1px solid #fed7aa;border-radius:12px;padding:16px;margin:0 0 24px;">
+    <p style="margin:0 0 12px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:#9a3412;font-weight:700;">
+      Havale / EFT bilgileri
+    </p>
+    ${hesaplar}
+    <p style="margin:8px 0 0;font-size:14px;line-height:1.7;color:#3f3f46;">
+      Tutar: <strong>${money(data.total)}</strong><br />
+      Açıklama: <strong style="font-family:ui-monospace,Menlo,monospace;">${escapeHtml(data.orderNo)}</strong>
+      <span style="color:#71717a;">(sipariş numaranız)</span>
+    </p>
+  </div>`
+}
+
+export function havaleBekleniyorEmail(data: OrderEmailData) {
+  const siteUrl = getSiteUrl()
+  const saat = HAVALE_ODEME_SURESI_SAAT
+
+  const html = layout(
+    'Siparişiniz Alındı — Ödeme Bekleniyor',
+    `
+    <p style="margin:0 0 6px;font-size:20px;font-weight:700;">Siparişiniz alındı</p>
+    <p style="margin:0 0 20px;font-size:14px;color:#52525b;line-height:1.7;">
+      Merhaba ${escapeHtml(data.customerName)}, siparişiniz için ürünleri ayırdık.
+      Ödemenizi aşağıdaki hesaba <strong>${saat} saat içinde</strong> gönderin;
+      açıklamaya sipariş numaranızı yazın. Ödeme hesabımıza geçince siparişinizi
+      onaylayıp hazırlamaya başlayacağız. Dekontu WhatsApp'tan iletirseniz onay
+      daha hızlı olur.
+    </p>
+
+    ${havaleBlock(data)}
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+      ${itemRows(data.items)}
+      ${totalsRows(data)}
+    </table>
+
+    ${addressBlock(data)}
+    ${button(`${siteUrl}/hesabim/siparislerim`, 'Siparişimi Görüntüle')}
+
+    <p style="margin:16px 0 0;font-size:12px;color:#a1a1aa;line-height:1.7;">
+      ${saat} saat içinde ödemesi yapılmayan siparişler otomatik olarak iptal edilir.
+    </p>
+  `,
+  )
+
+  const text = [
+    `Siparişiniz alındı — ödeme bekleniyor (${data.orderNo})`,
+    '',
+    ...(HAVALE_HESAPLARI.length
+      ? HAVALE_HESAPLARI.flatMap((h) => [`${h.banka} — ${h.hesapSahibi}`, h.iban, ''])
+      : [`Hesap bilgileri için WhatsApp: ${telefonGoster(BRAND.telefon)}`, '']),
+    `Tutar: ${money(data.total)}`,
+    `Açıklama: ${data.orderNo}`,
+    `Ödeme süresi: ${saat} saat`,
+    '',
+    ...data.items.map(
+      (i) => `${i.name}${i.variantLabel ? ` (${i.variantLabel})` : ''} × ${i.quantity} — ${money(i.totalPrice)}`,
+    ),
+    '',
+    `Siparişleriniz: ${siteUrl}/hesabim/siparislerim`,
+  ].join('\n')
+
+  return { subject: `Siparişiniz alındı, ödeme bekleniyor — ${data.orderNo}`, html, text }
 }
 
 // ─── 2. Kargo bildirimi ──────────────────────────────────────────────────────
@@ -469,8 +576,10 @@ export function adminNewOrderEmail(data: OrderEmailData) {
     'Yeni Sipariş',
     `
     <p style="margin:0 0 6px;font-size:20px;font-weight:700;">Yeni sipariş geldi</p>
-    <p style="margin:0 0 20px;font-size:14px;color:#52525b;">
-      ${escapeHtml(data.customerName)} — <strong>${money(data.total)}</strong>
+    <p style="margin:0 0 20px;font-size:14px;color:#52525b;line-height:1.7;">
+      ${escapeHtml(data.customerName)} — <strong>${money(data.total)}</strong><br />
+      ${data.paymentMethod === 'havale' ? 'Havale/EFT bekleniyor; para hesaba geçince panelden onaylayın.' : 'Kartla ödendi.'}
+      ${data.teslimat === 'magaza' ? '<br /><strong>Mağazadan teslim alacak.</strong>' : ''}
     </p>
 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0">

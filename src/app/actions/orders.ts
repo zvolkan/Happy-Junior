@@ -62,6 +62,11 @@ export async function getRepeatOrderItems(orderId: string) {
                 take: 1,
                 select: { url: true },
               },
+              variants: {
+                where: { isActive: true },
+                orderBy: { sortOrder: 'asc' },
+                select: { id: true, label: true, stockQuantity: true },
+              },
             },
           },
         },
@@ -71,18 +76,28 @@ export async function getRepeatOrderItems(orderId: string) {
 
   if (!order) return null
 
-  // Sadece hâlâ aktif ve stokta olan ürünleri döndür
-  const available = order.items.filter(
-    (item) => item.product.isActive && item.product.stockQuantity > 0
-  )
+  // Bedenli üründe siparişteki beden hâlâ satışta ve stokta olmalı. Ürün
+  // sonradan bedenli hâle geldiyse (siparişte beden yok) tekrar eklenemez.
+  const satilabilir = (item: (typeof order.items)[number]) => {
+    if (!item.product.isActive || item.product.stockQuantity <= 0) return false
+    if (item.product.variants.length === 0) return true
+    const beden = item.product.variants.find((v) => v.id === item.variantId)
+    return !!beden && beden.stockQuantity > 0
+  }
+
+  const available = order.items.filter(satilabilir).map((item) => {
+    const beden = item.product.variants.find((v) => v.id === item.variantId)
+    return {
+      ...item,
+      beden: beden ? { id: beden.id, label: beden.label, stock: beden.stockQuantity } : undefined,
+    }
+  })
 
   return {
     orderId: order.id,
     createdAt: order.createdAt,
     available,
-    unavailable: order.items.filter(
-      (item) => !item.product.isActive || item.product.stockQuantity === 0
-    ),
+    unavailable: order.items.filter((item) => !satilabilir(item)),
   }
 }
 

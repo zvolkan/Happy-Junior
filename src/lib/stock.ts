@@ -19,7 +19,8 @@ import { appendOrderNote } from '@/lib/order-note'
  * Bu, satılamayan ürün göndermekten çok daha iyi bir sorun.
  */
 
-export type StokKalemi = { productId: string; quantity: number }
+/** Stok hareketi: bedenli üründe `variantId` dolu, hem beden hem ürün toplamı değişir */
+export type StokKalemi = { productId: string; quantity: number; variantId?: string | null }
 
 /**
  * Verilen kalemlerin stoğunu atomik olarak düşürür.
@@ -27,7 +28,10 @@ export type StokKalemi = { productId: string; quantity: number }
  * yetersiz kalan ürünün kimliği fırlatılan hatada döner.
  */
 export class YetersizStokHatasi extends Error {
-  constructor(public productId: string) {
+  constructor(
+    public productId: string,
+    public variantId?: string | null,
+  ) {
     super(`Yetersiz stok: ${productId}`)
     this.name = 'YetersizStokHatasi'
   }
@@ -40,12 +44,68 @@ export async function reserveStock(
   for (const item of items) {
     // Koşullu güncelleme: okuma-yazma yarışını kapatır. `gte` koşulu
     // tutmuyorsa 0 satır güncellenir ve stok asla eksiye düşmez.
+    //
+    // Bedenli üründe asıl sınır bedenin stoğu; ürünün stoğu bedenlerin toplamı
+    // olarak tutulduğu için o da aynı miktarda düşer.
+    if (item.variantId) {
+      const beden = await tx.productVariant.updateMany({
+        where: { id: item.variantId, productId: item.productId, stockQuantity: { gte: item.quantity } },
+        data: { stockQuantity: { decrement: item.quantity } },
+      })
+      if (beden.count === 0) throw new YetersizStokHatasi(item.productId, item.variantId)
+    }
     const reduced = await tx.product.updateMany({
       where: { id: item.productId, stockQuantity: { gte: item.quantity } },
       data: { stockQuantity: { decrement: item.quantity } },
     })
-    if (reduced.count === 0) throw new YetersizStokHatasi(item.productId)
+    if (reduced.count === 0) throw new YetersizStokHatasi(item.productId, item.variantId)
   }
+}
+
+/**
+ * Stok iadesi: ürünü ve (varsa) bedeni artırır. Beden o arada silinmişse
+ * yalnızca ürün toplamı artar.
+ */
+export async function stokArtir(tx: TransactionClient, items: StokKalemi[]): Promise<void> {
+  for (const item of items) {
+    if (item.variantId) {
+      await tx.productVariant.updateMany({
+        where: { id: item.variantId },
+        data: { stockQuantity: { increment: item.quantity } },
+      })
+    }
+    await tx.product.updateMany({
+      where: { id: item.productId },
+      data: { stockQuantity: { increment: item.quantity } },
+    })
+  }
+}
+
+/**
+ * Ürün bazında istenen iade adetlerini siparişin beden satırlarına dağıtır.
+ * İade talepleri ürün kimliğiyle tutuluyor; aynı üründen iki beden alınmışsa
+ * adetler sipariş satırlarının sırasıyla paylaştırılır.
+ */
+export function bedeneDagit(
+  siparisKalemleri: { productId: string; quantity: number; variantId: string | null }[],
+  istenen: { productId: string; quantity: number }[],
+): StokKalemi[] {
+  const kalan = siparisKalemleri.map((k) => ({ ...k }))
+  const sonuc: StokKalemi[] = []
+  for (const i of istenen) {
+    let adet = i.quantity
+    for (const k of kalan) {
+      if (adet === 0) break
+      if (k.productId !== i.productId || k.quantity === 0) continue
+      const al = Math.min(adet, k.quantity)
+      sonuc.push({ productId: k.productId, quantity: al, variantId: k.variantId })
+      k.quantity -= al
+      adet -= al
+    }
+    // Siparişte karşılığı yoksa (beklenmez) yalnızca ürün toplamı artsın
+    if (adet > 0) sonuc.push({ productId: i.productId, quantity: adet })
+  }
+  return sonuc
 }
 
 /**
@@ -61,7 +121,7 @@ export async function restoreStock(orderId: string, sebep: string): Promise<void
         where: { id: orderId },
         select: {
           stockReduced: true,
-          items: { select: { productId: true, quantity: true } },
+          items: { select: { productId: true, quantity: true, variantId: true } },
         },
       })
 
@@ -75,12 +135,7 @@ export async function restoreStock(orderId: string, sebep: string): Promise<void
       })
       if (claimed.count === 0) return
 
-      for (const item of order.items) {
-        await tx.product.updateMany({
-          where: { id: item.productId },
-          data: { stockQuantity: { increment: item.quantity } },
-        })
-      }
+      await stokArtir(tx, order.items)
     })
   } catch (error) {
     console.error('[stok] geri yükleme başarısız:', orderId, error)

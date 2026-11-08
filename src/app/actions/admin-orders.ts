@@ -11,6 +11,7 @@ import { approveDeliveredOrder } from '@/lib/iyzico-delivery'
 import {
   notifyOrderShipped,
   notifyOrderDelivered,
+  notifyOrderConfirmed,
   notifyOrderCancelled,
 } from '@/lib/email/notify'
 import { clientIp } from '@/lib/rate-limit'
@@ -120,8 +121,10 @@ const MANUAL_STATUSES: OrderStatus[] = [
  */
 const GECERLI_GECISLER: Record<OrderStatus, OrderStatus[]> = {
   PENDING: ['CONFIRMED', 'CANCELLED'],
-  CONFIRMED: ['PROCESSING', 'SHIPPED', 'CANCELLED'],
-  PROCESSING: ['SHIPPED', 'CANCELLED'],
+  // DELIVERED doğrudan yalnızca mağazadan teslimde (kargo aşaması yok);
+  // kargo siparişinde updateOrderStatus bunu ayrıca reddediyor.
+  CONFIRMED: ['PROCESSING', 'SHIPPED', 'DELIVERED', 'CANCELLED'],
+  PROCESSING: ['SHIPPED', 'DELIVERED', 'CANCELLED'],
   SHIPPED: ['DELIVERED'],
   DELIVERED: [],
   CANCELLED: [],
@@ -261,9 +264,24 @@ export async function updateOrderStatus(
 
   const existing = await prisma.order.findUnique({
     where: { id: orderId },
-    select: { paymentStatus: true, status: true },
+    select: { paymentStatus: true, status: true, paymentMethod: true, deliveryMethod: true },
   })
   if (!existing) return { ok: false, error: 'Sipariş bulunamadı.' }
+
+  const magazadan = existing.deliveryMethod === 'magaza'
+  const havale = existing.paymentMethod === 'havale'
+
+  if (magazadan && hedefDurum === 'SHIPPED') {
+    return { ok: false, error: 'Bu sipariş mağazadan teslim alınacak; kargoya verilmez. Müşteri alınca "Teslim Edildi" seçin.' }
+  }
+  if (!magazadan && hedefDurum === 'DELIVERED' && existing.status !== 'SHIPPED') {
+    return { ok: false, error: 'Kargo siparişi önce "Kargoya Verildi" olmalı.' }
+  }
+
+  // Havale siparişini "Onaylandı" yapmak = ödemenin geldiğini onaylamak
+  if (havale && existing.status === 'PENDING' && hedefDurum === 'CONFIRMED') {
+    return havaleOdemesiniOnayla(orderId)
+  }
 
   // ── Geçiş geçerli mi? ────────────────────────────────────────────────────
   //
@@ -296,6 +314,20 @@ export async function updateOrderStatus(
   // göndermek. `processRefund` önce aynı gün iptalini (cancel), o olmazsa
   // iadeyi (refund) deniyor; stokları geri yüklüyor ve müşteriye e-posta
   // atıyor. Gateway başarısız olursa sipariş iade edilmiş sayılmıyor.
+  // Havale ile ödenmiş siparişin iptali: para bankadan elle iade edilir.
+  // iyzico'ya gidecek iade isteği burada anlamsız (ödeme iyzico'dan geçmedi).
+  if (status === 'CANCELLED' && existing.paymentStatus === 'paid' && havale) {
+    await restoreStock(orderId, 'yönetici iptali (havale)')
+    await prisma.order.update({ where: { id: orderId }, data: { status: 'CANCELLED' } })
+    await appendOrderNote(orderId, 'Havale ile ödenmişti; ücret iadesi bankadan elle yapılmalı.')
+    await notifyOrderCancelled(orderId)
+    await siparisYollariniTazele(orderId)
+    return {
+      ok: true,
+      message: 'Sipariş iptal edildi, stoklar geri yüklendi. Müşteri havale ile ödemişti: ücreti bankadan geri gönderin.',
+    }
+  }
+
   if (status === 'CANCELLED' && existing.paymentStatus === 'paid') {
     // Projenin kendi `clientIp()` yardımcısı kullanılıyor: `cf-connecting-ip`
     // başlığını tercih ediyor ve zincirin SON öğesini alıyor. Buradaki eski
@@ -388,6 +420,43 @@ export async function updateOrderStatus(
   await siparisYollariniTazele(orderId)
 
   return { ok: true, message: `Sipariş durumu güncellendi.${extra}` }
+}
+
+// ─── Havale ödemesi onayı ────────────────────────────────────────────────────
+
+/**
+ * Yönetici, havale/EFT'nin hesaba geçtiğini görünce siparişi onaylar:
+ * sipariş CONFIRMED, ödeme "paid" olur ve müşteriye onay e-postası gider.
+ * Stok sipariş verilirken zaten ayrıldığı için burada stoğa dokunulmaz.
+ *
+ * Koşullu güncelleme: sipariş o arada süre dolup iptal edildiyse onaylanmaz
+ * (ayrılan stok serbest bırakılmış olabilir).
+ */
+export async function havaleOdemesiniOnayla(orderId: string): Promise<OrderStatusResult> {
+  await requireAdmin()
+
+  const sonuc = await prisma.order.updateMany({
+    where: { id: orderId, status: 'PENDING', paymentMethod: 'havale' },
+    data: { status: 'CONFIRMED', paymentStatus: 'paid', paidAt: new Date() },
+  })
+
+  if (sonuc.count === 0) {
+    const o = await prisma.order.findUnique({ where: { id: orderId }, select: { status: true } })
+    return {
+      ok: false,
+      error:
+        o?.status === 'CANCELLED'
+          ? 'Bu sipariş ödeme süresi dolduğu için iptal edilmiş. Ürünler hâlâ stoktaysa müşteriden yeni sipariş vermesini isteyin.'
+          : 'Bu sipariş ödeme bekleyen bir havale siparişi değil.',
+    }
+  }
+
+  await appendOrderNote(orderId, 'Havale/EFT ödemesi yönetici tarafından onaylandı.')
+  // Yönetici zaten sipariş geldiğinde bildirim aldı; tekrar gönderilmesin
+  await notifyOrderConfirmed(orderId, { yoneticiyeBildir: false })
+  await siparisYollariniTazele(orderId)
+
+  return { ok: true, message: 'Ödeme onaylandı, müşteriye onay e-postası gönderildi.' }
 }
 
 // ─── Kargo bilgisi ───────────────────────────────────────────────────────────

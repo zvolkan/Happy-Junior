@@ -52,6 +52,7 @@ export default async function UrunDuzenlePage({ params }: { params: Promise<{ id
           vatRate: product.vatRate ?? 10,
           isActive: product.isActive,
           isFeatured: product.isFeatured,
+          variants: product.variants.map((v) => ({ id: v.id, label: v.label, stock: v.stockQuantity })),
         }}
       />
     </div>
