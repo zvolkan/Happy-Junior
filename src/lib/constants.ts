@@ -8,7 +8,7 @@ import { getSiteUrl } from './site-url';
 // tek mağaza var; `BRANDS` sözlüğü yalnızca eski imzaları bozmamak için duruyor.
 // Yeni kodda doğrudan `BRAND` kullanın.
 //
-// "TODO(müşteri)" işaretli değerler müşteri görüşmesinde netleşecek.
+// Mağaza bilgileri müşteriden 1 Aralık 2026'da alındı.
 // ─────────────────────────────────────────────────────────────────────────────
 
 const WHATSAPP = process.env.NEXT_PUBLIC_WHATSAPP ?? '905434902708';
@@ -26,7 +26,7 @@ export const BRANDS: Record<BrandKey, BrandConfig> = {
     tagline: 'Minikler için\nözenle seçildi',
     subtitle: 'Anamur’dan Türkiye’nin her yerine',
     description:
-      '0–15 yaş bebek ve çocuk giyimi, araç-gereç ve oyuncak. Sezonun yeni ürünlerini yaş ve bedene göre seçin, havale/EFT ile güvenle sipariş verin.',
+      'Yenidoğandan 14 yaşa bebek ve çocuk giyimi, araç-gereç ve oyuncak. Sezonun yeni ürünlerini yaş ve bedene göre seçin, havale/EFT ile güvenle sipariş verin.',
     badge: 'Yeni Sezon Ürünleri',
     cta: { label: 'Alışverişe Başla', href: '/urunler' },
     ctaSecondary: { label: 'WhatsApp’tan Sor', href: `https://wa.me/${WHATSAPP}` },
@@ -37,7 +37,7 @@ export const BRANDS: Record<BrandKey, BrandConfig> = {
     },
     telefon: process.env.NEXT_PUBLIC_TEL ?? '905434902708',
     stats: [
-      { value: '0–15', label: 'Yaş Grubu' },
+      { value: '0–14', label: 'Yaş Grubu' },
       { value: 'Anamur', label: 'Mağaza' },
       { value: 'Havale/EFT', label: 'Güvenli Ödeme' },
     ],
@@ -90,7 +90,7 @@ export const BRAND = BRANDS[ACTIVE_BRAND_KEY];
 
 /**
  * İşletmenin yasal unvanı — sözleşme, KVKK ve fatura metinlerinde kullanılır.
- * TODO(müşteri): vergi levhasındaki tam unvan yazılacak.
+ * Sözleşmelerdeki resmî satıcı adı ayrıca legal.ts'te (SATICI.unvan).
  */
 export const COMPANY_NAME = 'Happy Junior';
 
@@ -103,13 +103,11 @@ export const SITE_CONFIG = {
   // `NEXT_PUBLIC_` ile başladığı için DERLEME anında gömülür: Cloudflare'de
   // Settings → Build → Build variables bölümüne eklenmeli.
   phone: process.env.NEXT_PUBLIC_TEL_GOSTER ?? '+90 543 490 27 08',
-  // TODO(müşteri): e-posta adresi
-  email: 'info@happyjunioranamur.com',
-  // TODO(müşteri): açık adres ve harita bağlantısı
-  address: 'Anamur / Mersin',
-  mapsUrl: '',
-  // TODO(müşteri): çalışma saatleri
-  workingHours: 'Pzt – Cmt: 09:00 – 20:00',
+  email: 'happyjunioranamur@hotmail.com',
+  address: 'Saray Mah. Atatürk Bulvarı No: 29/6, Anamur / Mersin',
+  mapsUrl: `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('Happy Junior, Saray Mah. Atatürk Bulvarı 29, Anamur, Mersin')}`,
+  // Müşteri gün belirtmedi; yalnızca saat aralığı yazılıyor
+  workingHours: '09:00 – 19:00',
   // Yalnızca gerçekten var olan hesaplar (arama motoruna `sameAs` olarak gider).
   socialMedia: {
     instagram: 'https://www.instagram.com/happyjunior_anamur',
@@ -126,10 +124,9 @@ export const KART_ODEME_ACIK = false
 /**
  * Havale/EFT ödeme bilgileri. Sipariş onay sayfasında ve e-postasında gösterilir.
  * Boş bırakılan hesaplar gösterilmez.
- * TODO(müşteri): banka adı, hesap sahibi ve IBAN.
  */
 export const HAVALE_HESAPLARI: { banka: string; hesapSahibi: string; iban: string }[] = [
-  // { banka: 'Ziraat Bankası', hesapSahibi: 'Ad Soyad', iban: 'TR00 0000 0000 0000 0000 0000 00' },
+  { banka: 'Vakıfbank', hesapSahibi: 'Şeyda Dolu Özşeker', iban: 'TR04 0001 5001 5800 7320 9755 42' },
 ];
 
 export const TURKISH_CITIES = [

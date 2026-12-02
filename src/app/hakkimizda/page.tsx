@@ -8,7 +8,7 @@ import { BRAND, SITE_CONFIG } from '@/lib/constants'
 
 export const metadata: Metadata = {
   title: 'Hakkımızda',
-  description: `${BRAND.name} hakkında: Anamur'daki mağazamız, ürünlerimiz ve çalışma şeklimiz.`,
+  description: `2021'de Anamur'da kurulan ${BRAND.name}: yenidoğandan 14 yaşa bebek ve çocuk giyimi, araç-gereç ve oyuncak.`,
   alternates: { canonical: '/hakkimizda' },
 }
 
@@ -16,7 +16,7 @@ const DEGERLER: { icon: IconName; baslik: string; aciklama: string }[] = [
   {
     icon: 'favori',
     baslik: 'Özenle seçilmiş ürünler',
-    aciklama: '0–15 yaş için giyim, ayakkabı, araç-gereç ve oyuncakları sezonun yeni koleksiyonlarından seçiyoruz.',
+    aciklama: 'Yenidoğandan 14 yaşa giyim, ayakkabı, araç-gereç ve oyuncakları sezonun yeni koleksiyonlarından seçiyoruz.',
   },
   {
     icon: 'kullanici',
@@ -28,6 +28,14 @@ const DEGERLER: { icon: IconName; baslik: string; aciklama: string }[] = [
     baslik: 'Anamur’dan her yere',
     aciklama: 'Siparişlerinizi kargoyla gönderiyoruz; Anamur’daysanız mağazamızdan da teslim alabilirsiniz.',
   },
+]
+
+/** Mağazanın kendi verdiği öne çıkan bilgiler */
+const RAKAMLAR = [
+  { deger: '2021', etiket: 'Kuruluş yılımız' },
+  { deger: '0–14 Yaş', etiket: 'Geniş ürün yelpazemiz' },
+  { deger: 'Anamur', etiket: 'Çıkış noktamız' },
+  { deger: 'Mutluluk ve Güven', etiket: 'Alışveriş anlayışımız' },
 ]
 
 export default function HakkimizdaPage() {
@@ -50,27 +58,49 @@ export default function HakkimizdaPage() {
         </div>
       </section>
 
-      {/* TODO(müşteri): mağazanın hikâyesi (kuruluş, kim işletiyor, mağaza
-          fotoğrafları). Metin gelene kadar bu bölüm kısa tutuldu. */}
+      {/* Metin mağazanın kendisinden (Aralık 2026) */}
       <section className="py-16 bg-white">
         <div className="container-main">
           <div className="max-w-3xl mx-auto">
             <Reveal>
               <h2 className="text-3xl font-black text-gray-900 leading-tight mb-6 rule-under">
-                Anamur’da bir çocuk mağazası
+                Miniklerin büyük mutluluğu
               </h2>
               <div className="space-y-5 text-gray-700 leading-relaxed text-lg">
                 <p>
-                  {BRAND.name}, Anamur’da bebek ve çocuk giyimi, araç-gereç ve oyuncak satan bir
-                  mağaza. Yeni sezon ürünlerimizi Instagram’da paylaşıyor, artık bu sitede de
-                  yaş ve bedene göre listeliyoruz.
+                  2021 yılında Mersin Anamur’da kurulan {BRAND.name}, bebek ve çocuk giyim
+                  alanında kaliteyi, şıklığı ve konforu bir araya getirme hedefiyle yola çıktı.
                 </p>
                 <p>
-                  Siparişlerinizi havale/EFT ile güvenle verebilir, sorularınız için bize
-                  WhatsApp’tan ulaşabilirsiniz.
+                  Yenidoğan döneminden 14 yaşa kadar geniş ürün yelpazemizle miniklerin her yaşına,
+                  her tarzına ve her ihtiyacına hitap ediyoruz. Çocukların rahatlığını ön planda
+                  tutarken, onların renkli dünyasına eşlik eden şık ve özenle seçilmiş koleksiyonlar
+                  sunuyoruz.
+                </p>
+                <p>
+                  Kurulduğumuz günden bu yana müşteri memnuniyetini temel değerimiz olarak
+                  benimsiyor, güvenilir alışveriş anlayışımız ve kaliteli ürün seçeneklerimizle
+                  ailelerin tercihi olmaktan mutluluk duyuyoruz.
+                </p>
+                <p>
+                  <strong className="text-gray-900">{BRAND.name} olarak bizim için her çocuk özeldir.</strong>{' '}
+                  Miniklerin mutluluğuna ortak olmak ve ailelere keyifli bir alışveriş deneyimi
+                  sunmak için çalışmaya devam ediyoruz.
                 </p>
               </div>
             </Reveal>
+
+            <dl className="mt-12 grid grid-cols-2 gap-4 sm:grid-cols-4">
+              {RAKAMLAR.map((r) => (
+                <div key={r.etiket} className="rounded-2xl bg-brand-50 p-4 text-center">
+                  <dt className="sr-only">{r.etiket}</dt>
+                  <dd>
+                    <span className="block font-display text-xl font-extrabold leading-tight text-brand-700">{r.deger}</span>
+                    <span className="mt-1 block text-xs text-gray-600">{r.etiket}</span>
+                  </dd>
+                </div>
+              ))}
+            </dl>
           </div>
         </div>
       </section>
@@ -94,7 +124,15 @@ export default function HakkimizdaPage() {
       <section className="py-16 bg-white">
         <div className="container-main text-center">
           <h2 className="text-2xl font-black text-gray-900 mb-3">Mağazamıza bekleriz</h2>
-          <p className="text-gray-600 mb-1">{SITE_CONFIG.address}</p>
+          <p className="text-gray-600 mb-1">
+            {SITE_CONFIG.mapsUrl ? (
+              <a href={SITE_CONFIG.mapsUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:text-gray-900">
+                {SITE_CONFIG.address}
+              </a>
+            ) : (
+              SITE_CONFIG.address
+            )}
+          </p>
           <p className="text-gray-600 mb-8">{SITE_CONFIG.workingHours}</p>
           <div className="flex flex-wrap justify-center gap-3">
             <Link

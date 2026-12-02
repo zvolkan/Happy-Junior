@@ -14,7 +14,7 @@ import { rateLimit } from '@/lib/rate-limit'
 import { kuponDogrula } from '@/lib/kupon'
 
 /** Sözleşme metinleri değiştiğinde artırılmalı — hangi sürümün onaylandığı kaydedilir */
-const CONTRACT_VERSION = 'hj-2026-10-1'
+const CONTRACT_VERSION = 'hj-2026-12-1'
 
 interface IncomingItem {
   id?: unknown

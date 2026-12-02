@@ -31,13 +31,16 @@ import { KARGO_LIMIT, KARGO_UCRETI, TESLIMAT_SURESI } from './checkout'
 // ticari isim, yönetmelik ise ticaret sicilindeki TAM resmî
 // unvanı istiyor. İkisi farklı şeyler; kısaltmayın.
 
-// TODO(müşteri): vergi levhasındaki unvan, vergi dairesi/no ve (varsa) MERSİS no.
+// Satıcı künyesi: müşterinin bildirdiği bilgiler (Aralık 2026). Şahıs işletmesi;
+// MERSİS kaydı yok.
 // Şahıs işletmesinde MERSİS no yoktur; boş bırakılırsa künyede gösterilmez.
 export const SATICI = {
-  unvan: 'Happy Junior',
+  // Esnaf (şahıs işletmesi): 6563 sayılı Kanun gereği adı soyadı ve vergi
+  // kimlik numarası gösterilir. İşletme adı ayrıca belirtiliyor.
+  unvan: 'Şeyda Dolu Özşeker – Happy Junior',
   mersis: '',
-  vergiDairesi: '',
-  vergiNo: '',
+  vergiDairesi: 'Anamur',
+  vergiNo: '29926844666',
   adres: SITE_CONFIG.address,
   telefon: SITE_CONFIG.phone,
   eposta: SITE_CONFIG.email,

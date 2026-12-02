@@ -6,7 +6,8 @@
  * hepsi buradan okur.
  */
 
-export const KARGO_LIMIT = 500
+export const KARGO_LIMIT = 4000
+// TODO(müşteri): kargo firmasıyla anlaşma yapılınca gerçek ücret yazılacak
 export const KARGO_UCRETI = 29.9
 
 /**
@@ -17,7 +18,8 @@ export const KARGO_UCRETI = 29.9
  * Bağlayıcı olan sözleşme metnidir; pazarlama sayfalarının daha kısa süre vaat
  * etmesi tüketici şikâyetine açık bir durumdu. Hepsi buradan okuyor.
  */
-export const TESLIMAT_SURESI = '2-5 iş günü'
+// Müşteri: siparişler 2 gün içinde kargoya verilir; kargo yolu 1-3 gün
+export const TESLIMAT_SURESI = '3-5 iş günü'
 
 /** Teslimat yöntemi: kargo ya da müşterinin mağazadan kendisinin alması */
 export type Teslimat = 'kargo' | 'magaza'

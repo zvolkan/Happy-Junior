@@ -314,11 +314,11 @@ export default function ProductForm({
               KDV Oranı *
               <span className="ml-1.5 text-xs font-normal text-gray-400">(fiyat KDV dahil girilir)</span>
             </label>
-            {/* Hazır giyim ve ayakkabıda oran %10, oyuncak ve aksesuarda
-                genellikle %20. TODO(müşteri): mali müşavirle teyit. */}
+            {/* Mağazanın bildirdiği oranlar: konfeksiyon %10; oyuncak,
+                araç-gereç ve bakım ürünleri %20. */}
             <select id="urun-vatRate" name="vatRate" defaultValue={String(defaultValues.vatRate ?? 10)} className={alan}>
-              <option value="10">%10 — Giyim, ayakkabı</option>
-              <option value="20">%20 — Oyuncak, araç-gereç</option>
+              <option value="10">%10 — Konfeksiyon (giyim)</option>
+              <option value="20">%20 — Oyuncak, araç-gereç, bakım ürünleri</option>
             </select>
           </div>
         </div>

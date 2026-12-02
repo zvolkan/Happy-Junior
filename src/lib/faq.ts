@@ -1,4 +1,4 @@
-import { HAVALE_ODEME_SURESI_SAAT } from '@/lib/checkout'
+import { HAVALE_ODEME_SURESI_SAAT, KARGO_LIMIT, KARGO_UCRETI, TESLIMAT_SURESI } from '@/lib/checkout'
 import { SITE_CONFIG, BRAND } from '@/lib/constants'
 import type { BrandKey } from '@/lib/types'
 
@@ -9,8 +9,8 @@ import type { BrandKey } from '@/lib/types'
  * Google, yapısal veride sayfada GÖRÜNMEYEN bir cevap bulursa bunu ihlal
  * sayıyor; bu yüzden metin her zaman ekrandakiyle aynı kalmalı.
  *
- * TODO(müşteri): kargo firması, kargo süresi ve ücretsiz kargo sınırı
- * netleşince ilgili cevaplar güncellenecek.
+ * Kargo cevabı checkout.ts'teki sabitlerden üretiliyor; kargo ücreti
+ * değişince burası kendiliğinden güncellenir.
  */
 
 export interface SssMaddesi {
@@ -40,13 +40,17 @@ export const GENEL_SSS: readonly SssMaddesi[] = [
       'Evet. Teslimattan itibaren 14 gün içinde, etiketi sökülmemiş ve kullanılmamış ürünler için değişim veya iade talebinde bulunabilirsiniz. Talebinizi Hesabım → Siparişlerim bölümünden ya da WhatsApp’tan iletebilirsiniz.',
   },
   {
+    question: 'Kargo ücreti ne kadar, siparişim ne zaman gelir?',
+    answer: `Siparişiniz ödeme onayından sonra 2 iş günü içinde kargoya verilir ve genellikle ${TESLIMAT_SURESI} içinde elinize ulaşır. ${KARGO_LIMIT.toLocaleString('tr-TR')} TL ve üzeri siparişlerde kargo ücretsizdir; altındaki siparişlere ${KARGO_UCRETI.toLocaleString('tr-TR', { minimumFractionDigits: 2 })} TL kargo ücreti eklenir.`,
+  },
+  {
     question: 'Siparişimi mağazadan teslim alabilir miyim?',
     answer:
       'Anamur’daysanız siparişinizi mağazamızdan teslim alabilirsiniz. Ödeme adımında teslimat yöntemi olarak “Mağazadan teslim al” seçeneğini işaretlemeniz yeterli.',
   },
   {
     question: 'Size nasıl ulaşabilirim?',
-    answer: `Mağazamız ${SITE_CONFIG.workingHours} saatlerinde açık. Bu saatlerin dışında WhatsApp’tan yazabilirsiniz; mesajınıza en kısa sürede dönüş yapıyoruz.`,
+    answer: `Mağazamız ${SITE_CONFIG.workingHours} saatleri arasında açık. Bu saatlerin dışında WhatsApp’tan ya da ${SITE_CONFIG.email} adresinden yazabilirsiniz; mesajınıza en kısa sürede dönüş yapıyoruz.`,
   },
 ]
 
