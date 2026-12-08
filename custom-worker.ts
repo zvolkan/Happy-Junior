@@ -25,59 +25,46 @@ import { default as handler } from './.open-next/worker.js'
  * `src/lib/stale-orders.ts` ile `src/app/api/cron/...` dosyalarına hiç
  * dokunmamış oluyoruz. `CRON_SECRET` kontrolü de anlamını koruyor.
  *
- * ── Birden çok zamanlanmış görev ────────────────────────────────────────────
+ * ── Tek cron, birden çok görev ─────────────────────────────────────────────
  *
- * Artık iki görev var ve ikisi de aynı `scheduled` handler'a düşüyor. Hangisi
- * olduğunu `controller.cron` söylüyor: wrangler.jsonc'taki ifadenin BİREBİR
- * aynısı geliyor. Aşağıdaki tablo ifadeyi çağrılacak yola eşliyor.
- *
- * DİKKAT: wrangler.jsonc'a yeni bir cron eklerken buraya da karşılığını
- * yazın. Eşleşme bulunamazsa görev sessizce hiçbir şey yapmaz — bu yüzden
- * eşleşmeyen ifade log'a hata olarak düşüyor.
+ * Cloudflare'in ücretsiz planında HESAP başına en fazla 5 cron tanımlanabiliyor
+ * ve aynı hesapta başka worker'lar da var. Bu yüzden wrangler.jsonc'ta tek bir
+ * saatlik zamanlama ("30 * * * *") var; hangi görevin o saatte çalışacağına
+ * aşağıdaki tablo karar veriyor (`saat`: UTC; boşsa her saat).
  */
 
 // Durable Object sınıfı buradan dışa verilmeli ki wrangler bağlamayı bulabilsin
 export { HizSayaci } from './src/lib/hiz-sayaci'
 
-/** Cron ifadesi → çağrılacak uç nokta. wrangler.jsonc ile birebir aynı olmalı. */
-const GOREVLER: Record<string, { yol: string; ad: string }> = {
-  // Her gece 03:00 UTC (TR 06:00) — ödemesi yarım kalmış siparişleri iptal et
-  '0 3 * * *': { yol: '/api/cron/bekleyen-siparisler', ad: 'bekleyen sipariş temizliği' },
-  // Her sabah 06:00 UTC (TR 09:00) — Supabase kota kontrolü
-  '0 6 * * *': { yol: '/api/cron/kota', ad: 'Supabase kota kontrolü' },
-  // Her saat :30 — sonucu öğrenilemeyen iadelerin takibi.
-  //
-  // Saat başı değil 30. dakikada: Cloudflare'de :00 zamanlamaları kalabalık
-  // ve gecikmeli tetikleniyor. Sık çalışması gerekiyor çünkü bekleyen her
-  // dakika müşterinin parasının askıda kaldığı bir dakika.
-  '30 * * * *': { yol: '/api/cron/iade-mutabakati', ad: 'iade mutabakatı' },
-}
+type Gorev = { yol: string; ad: string; saatler?: number[] }
+
+/** Saatlik tetiklemede çalışacak görevler. `saatler` UTC; yoksa her saat. */
+const GOREVLER: Gorev[] = [
+  // Her saat — süresi dolan bekleyen siparişleri iptal et. Havale için tanınan
+  // süre (48 saat) saatlik kontrolle en fazla bir saat aşılır; günde bir
+  // kontrolde neredeyse bir gün aşılabiliyordu.
+  { yol: '/api/cron/bekleyen-siparisler', ad: 'bekleyen sipariş temizliği' },
+  // Her sabah 06:30 UTC (TR 09:30) — Supabase kota kontrolü
+  { yol: '/api/cron/kota', ad: 'Supabase kota kontrolü', saatler: [6] },
+  // Her saat — sonucu öğrenilemeyen kart iadelerinin takibi. Kart ödemesi
+  // kapalıyken bakacak bir şey bulamayıp hemen döner.
+  { yol: '/api/cron/iade-mutabakati', ad: 'iade mutabakatı' },
+]
 
 export default {
   fetch: handler.fetch,
 
   async scheduled(controller: ScheduledController, env: CloudflareEnv, ctx: ExecutionContext) {
-    const gorev = GOREVLER[controller.cron]
-
-    if (!gorev) {
-      console.error(
-        `[cron] tanımsız zamanlama: "${controller.cron}". ` +
-          'wrangler.jsonc\'a cron eklenmiş ama custom-worker.ts\'teki GOREVLER tablosuna eklenmemiş.',
-      )
-      return
-    }
+    const saat = new Date(controller.scheduledTime).getUTCHours()
+    const calisacak = GOREVLER.filter((g) => !g.saatler || g.saatler.includes(saat))
 
     const is = (async () => {
       const e = env as unknown as { CRON_SECRET?: string; NEXT_PUBLIC_SITE_URL?: string }
       const secret = e.CRON_SECRET
-
       if (!secret) {
-        console.error(`[cron] CRON_SECRET tanımlı değil; ${gorev.ad} çalıştırılmadı.`)
+        console.error('[cron] CRON_SECRET tanımlı değil; zamanlanmış görevler çalıştırılmadı.')
         return
       }
-
-      const taban = e.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, '') || 'https://happyjunioranamur.com'
-      const url = new URL(gorev.yol, taban)
 
       const self = env.WORKER_SELF_REFERENCE
       if (!self) {
@@ -85,14 +72,19 @@ export default {
         return
       }
 
-      try {
-        const res = await self.fetch(
-          new Request(url, { headers: { authorization: `Bearer ${secret}` } }),
-        )
-        const govde = await res.text()
-        console.log(`[cron] ${gorev.ad} → ${res.status} ${govde.slice(0, 200)}`)
-      } catch (error) {
-        console.error(`[cron] ${gorev.ad} isteği başarısız:`, error)
+      const taban = e.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, '') || 'https://happyjunioranamur.com'
+
+      // Sırayla: aynı anda veritabanına yüklenmesinler, biri patlarsa diğerleri yine çalışsın
+      for (const gorev of calisacak) {
+        try {
+          const res = await self.fetch(
+            new Request(new URL(gorev.yol, taban), { headers: { authorization: `Bearer ${secret}` } }),
+          )
+          const govde = await res.text()
+          console.log(`[cron] ${gorev.ad} → ${res.status} ${govde.slice(0, 200)}`)
+        } catch (error) {
+          console.error(`[cron] ${gorev.ad} isteği başarısız:`, error)
+        }
       }
     })()
 

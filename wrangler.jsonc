@@ -74,11 +74,10 @@
 	},
 	// Bekleyen sipariş temizliği — her gece 03:00 UTC (Türkiye saatiyle 06:00)
 	"triggers": {
-		"crons": [
-			"0 3 * * *",
-			"0 6 * * *",
-			"30 * * * *"
-		]
+		// TEK zamanlama. Ücretsiz planda hesap başına toplam 5 cron hakkı var ve
+		// hesaptaki diğer worker'lar bunu dolduruyor. Hangi işin hangi saatte
+		// çalışacağına custom-worker.ts karar veriyor.
+		"crons": ["30 * * * *"]
 	},
 	// Ortam değişkenleri burada TUTULMUYOR, Cloudflare panelinden giriliyor.
 	// Sebep: site önce workers.dev adresinde test edilip sonra domain'e
