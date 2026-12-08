@@ -609,8 +609,8 @@ export default function CheckoutClient({ addresses, hosgeldinKuponu = null }: Pr
                     </div>
                   </div>
                   <span className="text-sm text-gray-700 leading-relaxed">
-                    <span className="font-semibold">Ön Bilgilendirme Koşulları</span>'nı ve{' '}
-                    <span className="font-semibold">Mesafeli Satış Sözleşmesi</span>'ni okudum, onaylıyorum.
+                    <span className="font-semibold">Ön Bilgilendirme Koşulları</span>&apos;nı ve{' '}
+                    <span className="font-semibold">Mesafeli Satış Sözleşmesi</span>&apos;ni okudum, onaylıyorum.
                   </span>
                 </label>
 

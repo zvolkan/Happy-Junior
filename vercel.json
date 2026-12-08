@@ -1,6 +1,6 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "npm run cf-typegen && prisma generate && next build",
+  "buildCommand": "npm run cf-typegen && prisma generate && next build --webpack",
   "regions": ["fra1"]
 }
