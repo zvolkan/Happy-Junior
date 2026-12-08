@@ -36,9 +36,9 @@
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			// TODO(kurulum): `npx wrangler hyperdrive create happy-junior --connection-string=...`
-			// komutunun verdiği kimlik buraya yazılacak.
-			"id": "00000000000000000000000000000000",
+			// Cloudflare → Hyperdrive → happy-junior-db (Happy Junior Supabase
+			// projesinin Direct connection adresi, önbellek kapalı)
+			"id": "f01ba4f3e6c24773a0bdbe7e9e393a6b",
 			"localConnectionString": "postgresql://postgres:postgres@localhost:5432/postgres"
 		}
 	],
