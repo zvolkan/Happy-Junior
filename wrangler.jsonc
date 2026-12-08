@@ -80,11 +80,12 @@
 			"30 * * * *"
 		]
 	},
-	// Gizli OLMAYAN değerler burada durabilir.
-	// Gizli olanlar (anahtarlar, parolalar) `wrangler secret put` ile konur.
-	"vars": {
-		"NEXT_PUBLIC_SITE_URL": "https://happyjunioranamur.com"
-	},
+	// Ortam değişkenleri burada TUTULMUYOR, Cloudflare panelinden giriliyor.
+	// Sebep: site önce workers.dev adresinde test edilip sonra domain'e
+	// bağlanacak; adresin buraya yazılması her deploy'da panel değerini
+	// ezerdi. keep_vars, panelde girilen düz değişkenlerin deploy'da
+	// silinmesini önler (gizli değerler zaten korunur).
+	"keep_vars": true,
 	"observability": {
 		"enabled": true
 	}
