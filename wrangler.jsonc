@@ -36,9 +36,11 @@
 	"hyperdrive": [
 		{
 			"binding": "HYPERDRIVE",
-			// Cloudflare → Hyperdrive → happy-junior-db (Happy Junior Supabase
-			// projesinin Direct connection adresi, önbellek kapalı)
-			"id": "f01ba4f3e6c24773a0bdbe7e9e393a6b",
+			// Cloudflare → Hyperdrive → happy-junior-pooler. Supabase'in Session
+			// pooler adresi (IPv4, port 5432, kullanıcı postgres.<proje>), önbellek
+			// kapalı. Direct connection adresi yalnızca IPv6 döndürdüğü için
+			// Hyperdrive bağlanamıyordu ("Connection Refused").
+			"id": "0e17c43c10344c179827990c26139738",
 			"localConnectionString": "postgresql://postgres:postgres@localhost:5432/postgres"
 		}
 	],
