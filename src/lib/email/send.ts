@@ -1,3 +1,4 @@
+import { SITE_CONFIG } from '@/lib/constants'
 
 /**
  * E-posta gönderimi.
@@ -83,7 +84,10 @@ export async function sendEmail(options: SendEmailOptions): Promise<SendEmailRes
         subject: options.subject,
         html: options.html,
         ...(options.text ? { text: options.text } : {}),
-        ...(options.replyTo ? { reply_to: options.replyTo } : {}),
+        // Müşteri e-postayı yanıtlarsa cevap mağazaya gitsin, gönderen
+        // adres (noreply) yerine. Yönetici bildirimlerinde çağıran kendi
+        // reply-to'sunu veriyor (müşterinin adresi).
+        reply_to: options.replyTo ?? SITE_CONFIG.email,
       }),
       // Yavaş sağlayıcı sipariş akışını kilitlemesin
       signal: AbortSignal.timeout(10_000),
